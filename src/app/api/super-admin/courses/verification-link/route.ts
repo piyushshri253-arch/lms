@@ -5,6 +5,7 @@ import {
   createOrEnableVerificationLink,
   getVerificationRecordByCourseId,
   toggleVerificationLink,
+  updateVerificationThumbnail,
   revokeVerificationLink
 } from '@/lib/course-verification';
 
@@ -12,7 +13,7 @@ export async function POST(req: NextRequest) {
   try {
     const admin = await requireSuperAdmin();
     const body = await req.json();
-    const { courseId, action = 'GENERATE', label } = body || {};
+    const { courseId, action = 'GENERATE', label, thumbnailUrl } = body || {};
 
     if (!courseId) {
       return NextResponse.json({ error: 'courseId is required.' }, { status: 400 });
@@ -60,6 +61,23 @@ export async function POST(req: NextRequest) {
       await revokeVerificationLink(courseId);
       record = null;
       message = `Verification link permanently revoked for "${course.title}".`;
+    } else if (action === 'UPDATE_THUMBNAIL') {
+      const cleanThumb = String(thumbnailUrl || '').trim();
+      if (!cleanThumb) {
+        return NextResponse.json({ error: 'thumbnailUrl is required.' }, { status: 400 });
+      }
+      await prisma.course.update({
+        where: { id: courseId },
+        data: { thumbnail: cleanThumb }
+      });
+      record = await updateVerificationThumbnail(courseId, cleanThumb);
+      if (!record) {
+        record = await createOrEnableVerificationLink(courseId, {
+          createdBy: admin.email
+        });
+        record = await updateVerificationThumbnail(courseId, cleanThumb);
+      }
+      message = `Thumbnail updated for "${course.title}" and its verification link.`;
     } else {
       record = await getVerificationRecordByCourseId(courseId);
       message = 'Verification link status fetched.';
@@ -86,6 +104,7 @@ export async function POST(req: NextRequest) {
             token: record.token,
             enabled: record.enabled,
             label: record.label,
+            thumbnailUrl: record.thumbnailUrl,
             path: `/v/${record.token}`,
             updatedAt: record.updatedAt
           }

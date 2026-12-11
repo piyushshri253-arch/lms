@@ -9,6 +9,7 @@ export interface CourseVerificationRecord {
   token: string;
   enabled: boolean;
   label?: string;
+  thumbnailUrl?: string;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -155,6 +156,22 @@ export async function toggleVerificationLink(
   return updated;
 }
 
+export async function updateVerificationThumbnail(
+  courseId: string,
+  thumbnailUrl: string
+): Promise<CourseVerificationRecord | null> {
+  const existing = await getVerificationRecordByCourseId(courseId);
+  if (!existing) return null;
+
+  const updated: CourseVerificationRecord = {
+    ...existing,
+    thumbnailUrl: thumbnailUrl.trim() || undefined,
+    updatedAt: new Date().toISOString()
+  };
+  await persistRecord(updated);
+  return updated;
+}
+
 export async function revokeVerificationLink(courseId: string): Promise<void> {
   const existing = await getVerificationRecordByCourseId(courseId);
   const keysToDelete = [`${COURSE_KEY_PREFIX}${courseId}`];
@@ -223,7 +240,9 @@ export async function getVerifiedCourseDataByToken(token: string) {
     currency: (course as any).currency || 'INR',
     category: course.category?.name || 'General',
     level: course.level,
-    thumbnail: course.thumbnail && course.thumbnail.trim() ? course.thumbnail.trim() : null,
+    thumbnail:
+      record.thumbnailUrl?.trim() ||
+      (course.thumbnail && course.thumbnail.trim() ? course.thumbnail.trim() : null),
     durationHours: course.durationHours,
     language: course.language,
     whatYouWillLearn: Array.isArray(whatYouWillLearn) ? whatYouWillLearn : [],

@@ -49,6 +49,53 @@ function CoursesPageContent() {
   // Stealth Course Verification Link Modal (Skill India)
   const [verifyModalCourse, setVerifyModalCourse] = useState<any | null>(null);
   const [verifyActionLoading, setVerifyActionLoading] = useState<string | null>(null);
+  const [verifyThumbInput, setVerifyThumbInput] = useState<string>('');
+  const [isUpdatingThumb, setIsUpdatingThumb] = useState(false);
+
+  const openVerifyModal = (course: any) => {
+    setVerifyModalCourse(course);
+    setVerifyThumbInput(course?.verificationLink?.thumbnailUrl || course?.thumbnail || '');
+  };
+
+  const handleSaveVerificationThumbnail = async (targetCourse: any, customUrl?: string) => {
+    const thumbToSave = (customUrl ?? verifyThumbInput).trim();
+    if (!thumbToSave) {
+      showToast('Please enter or upload a thumbnail image URL.', 'error');
+      return;
+    }
+    setIsUpdatingThumb(true);
+    try {
+      const res = await fetch('/api/super-admin/courses/verification-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          courseId: targetCourse.id,
+          action: 'UPDATE_THUMBNAIL',
+          thumbnailUrl: thumbToSave
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update thumbnail');
+
+      const newLink = data.verificationLink || null;
+      setCourses((prev) =>
+        prev.map((item) =>
+          item.id === targetCourse.id
+            ? { ...item, thumbnail: thumbToSave, verificationLink: newLink }
+            : item
+        )
+      );
+      setVerifyModalCourse((prev: any) =>
+        prev ? { ...prev, thumbnail: thumbToSave, verificationLink: newLink } : null
+      );
+      setVerifyThumbInput(thumbToSave);
+      showToast('Course & Verification Link thumbnail updated!', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update thumbnail.', 'error');
+    } finally {
+      setIsUpdatingThumb(false);
+    }
+  };
 
   const buildFullVerificationUrl = (path?: string | null) => {
     if (!path) return '';
@@ -829,9 +876,9 @@ function CoursesPageContent() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setVerifyModalCourse(course)}
+                                  onClick={() => openVerifyModal(course)}
                                   className="px-2 py-1 rounded-lg text-[11px] font-bold bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 border border-indigo-500/20 transition-colors inline-flex items-center gap-1 cursor-pointer shadow-2xs"
-                                  title="Manage Verification Link (Open / Pause / Regenerate / Revoke)"
+                                  title="Manage Verification Link (Open / Pause / Regenerate / Thumbnail)"
                                 >
                                   <Icon name="link" size={13} />
                                   <span>Manage</span>
@@ -1209,6 +1256,29 @@ function CoursesPageContent() {
                       className="px-3.5 py-2 bg-primary text-on-primary rounded-xl text-xs font-bold cursor-pointer shrink-0"
                     >
                       Copy
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-outline-variant/40">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface block">
+                    Link &amp; Video Thumbnail
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={verifyThumbInput}
+                      onChange={(e) => setVerifyThumbInput(e.target.value)}
+                      placeholder="/images/courses/... or https://..."
+                      className="flex-1 bg-surface border border-outline-variant rounded-xl px-3 py-2 text-xs font-mono text-on-surface"
+                    />
+                    <button
+                      type="button"
+                      disabled={isUpdatingThumb}
+                      onClick={() => handleSaveVerificationThumbnail(verifyModalCourse)}
+                      className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      {isUpdatingThumb ? 'Saving...' : 'Save'}
                     </button>
                   </div>
                 </div>

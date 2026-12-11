@@ -80,6 +80,7 @@ export async function GET(request: Request) {
         title: c.title,
         slug: c.slug,
         description: c.description,
+        thumbnail: verifyRec?.thumbnailUrl || c.thumbnail || '',
         price: c.price,
         level: c.level,
         category: c.category?.name || 'General',
@@ -100,6 +101,7 @@ export async function GET(request: Request) {
               token: verifyRec.token,
               enabled: verifyRec.enabled,
               label: verifyRec.label,
+              thumbnailUrl: verifyRec.thumbnailUrl,
               path: `/v/${verifyRec.token}`,
               updatedAt: verifyRec.updatedAt
             }

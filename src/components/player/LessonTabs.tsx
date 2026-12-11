@@ -469,9 +469,9 @@ export const LessonTabs: React.FC<LessonTabsProps> = ({
   };
 
   return (
-    <div className="w-full max-w-[1000px] mx-auto mt-8">
+    <div className="w-full max-w-[1000px] mx-auto mt-2 sm:mt-8">
       {/* Tab Navigation Header */}
-      <div className="flex border-b border-[#d1d7dc] mb-8 overflow-x-auto gap-4 sm:gap-8 scrollbar-none select-none">
+      <div className="flex border-b border-[#d1d7dc] mb-5 sm:mb-8 overflow-x-auto gap-4 sm:gap-8 scrollbar-none select-none">
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
@@ -697,14 +697,14 @@ export const LessonTabs: React.FC<LessonTabsProps> = ({
                   {instructorName}
                 </h4>
                 <p className="text-xs text-slate-600 font-semibold">{instructorRole}</p>
-                <div className="flex items-center gap-4 text-xs text-slate-500 pt-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 pt-1">
                   <span className="flex items-center gap-1 font-bold text-slate-800">
                     <Icon name="star" size={13} fill className="text-amber-500" />
                     4.9 Instructor Rating
                   </span>
-                  <span>•</span>
+                  <span className="hidden sm:inline">•</span>
                   <span>120+ Students</span>
-                  <span>•</span>
+                  <span className="hidden sm:inline">•</span>
                   <span>Certified Faculty</span>
                 </div>
                 {instructorBio && (

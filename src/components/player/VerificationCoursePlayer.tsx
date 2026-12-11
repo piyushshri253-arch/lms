@@ -41,6 +41,7 @@ export function VerificationCoursePlayer({
   const [autoPlayNextEnabled, setAutoPlayNextEnabled] = useState(true);
   const [shouldAutoPlay, setShouldAutoPlay] = useState(false);
   const [activeMediaMode, setActiveMediaMode] = useState<'VIDEO' | 'TEXT' | 'QUIZ' | 'PDF' | null>(null);
+  const [mobileSectionTab, setMobileSectionTab] = useState<'CURRICULUM' | 'OVERVIEW'>('CURRICULUM');
 
   const progressPercent = allLessons.length > 0
     ? Math.min(100, Math.round((completedLessonIds.length / allLessons.length) * 100))
@@ -317,13 +318,13 @@ export function VerificationCoursePlayer({
   ];
 
   return (
-    <div className="bg-[#1c1d1f] text-white min-h-screen flex flex-col h-screen overflow-hidden antialiased font-sans">
-      {/* 1. TOP COURSE PLAYER HEADER (Matches Student Portal /learn/[id]) */}
-      <header className="h-14 bg-[#1c1d1f] text-white px-3 sm:px-5 flex items-center justify-between border-b border-[#2d2f31] shrink-0 z-30 select-none">
-        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+    <div className="bg-[#1c1d1f] text-white min-h-screen lg:h-screen lg:overflow-hidden flex flex-col overflow-x-hidden antialiased font-sans">
+      {/* 1. TOP COURSE PLAYER HEADER */}
+      <header className="h-14 bg-[#1c1d1f] text-white px-3 sm:px-5 flex items-center justify-between gap-2 border-b border-[#2d2f31] shrink-0 z-30 select-none">
+        <div className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1">
           <Link
             href="/"
-            className="flex items-center gap-2 text-xs font-extrabold text-white hover:opacity-90 transition-opacity py-1 px-1.5 rounded shrink-0"
+            className="flex items-center gap-2 text-xs font-extrabold text-white hover:opacity-90 transition-opacity py-1 px-1 rounded shrink-0"
           >
             <img src="/logo.png" alt="Morena Teach" className="h-7 w-auto object-contain" />
             <span className="hidden sm:inline tracking-tight">Morena Teach</span>
@@ -331,9 +332,9 @@ export function VerificationCoursePlayer({
 
           <div className="h-4 w-[1px] bg-slate-700 shrink-0" />
 
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <h1
-              className="text-xs sm:text-sm font-bold text-white truncate max-w-[180px] sm:max-w-xs md:max-w-md lg:max-w-lg"
+              className="text-xs sm:text-sm font-bold text-white truncate"
               title={course?.title}
             >
               {course?.title || 'Course Player'}
@@ -345,7 +346,7 @@ export function VerificationCoursePlayer({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded bg-white/5 border border-white/10 text-xs font-semibold text-slate-200">
             <div className="w-5 h-5 rounded-full border-2 border-indigo-400 flex items-center justify-center text-[9px] font-mono text-indigo-300 font-bold shrink-0">
               {progressPercent}%
@@ -364,7 +365,7 @@ export function VerificationCoursePlayer({
                 setIsSidebarOpen(!isSidebarOpen);
               }
             }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded text-xs font-bold transition-colors cursor-pointer ${
               isSidebarOpen
                 ? 'bg-white/15 text-white'
                 : 'text-slate-300 hover:text-white hover:bg-white/10'
@@ -372,23 +373,24 @@ export function VerificationCoursePlayer({
             title="Toggle Course content sidebar"
           >
             <Icon name="view_sidebar" size={16} />
-            <span className="hidden sm:inline">Course content</span>
+            <span className="lg:hidden">Lectures ({allLessons.length})</span>
+            <span className="hidden lg:inline">Course content</span>
           </button>
         </div>
       </header>
 
       {/* 2. MAIN BODY */}
-      <div className="flex flex-1 overflow-hidden h-[calc(100vh-56px)] bg-[#f7f9fa]">
+      <div className="flex flex-1 flex-col lg:flex-row lg:overflow-hidden lg:h-[calc(100vh-56px)] bg-[#f7f9fa]">
         {/* Left Column: Video Theater + Navigation + Overview Tabs */}
-        <div className="flex-1 flex flex-col h-full overflow-y-auto bg-white">
+        <div className="flex-1 flex flex-col lg:h-full lg:overflow-y-auto bg-white min-w-0">
           {/* 2A. CINEMA THEATER STAGE */}
           <div
             className={`w-full bg-black flex items-center justify-center relative shrink-0 ${
               effectiveLessonType === 'QUIZ' ||
               effectiveLessonType === 'TEXT' ||
               effectiveLessonType === 'PDF'
-                ? 'min-h-[480px] py-6 sm:py-10 px-4 bg-slate-950'
-                : 'min-h-[260px] sm:min-h-[380px] md:min-h-[460px] lg:min-h-[520px] max-h-[78vh]'
+                ? 'min-h-[340px] sm:min-h-[480px] py-4 sm:py-10 px-2 sm:px-4 bg-slate-950'
+                : 'aspect-video sm:aspect-auto sm:min-h-[380px] md:min-h-[460px] lg:min-h-[520px] lg:max-h-[78vh]'
             }`}
           >
             {effectiveLessonType === 'QUIZ' ? (
@@ -455,24 +457,14 @@ export function VerificationCoursePlayer({
           </div>
 
           {/* 2B. UNDER-PLAYER NAVIGATION BAR */}
-          <div className="px-4 sm:px-8 py-3 bg-[#f7f9fa] border-b border-[#d1d7dc] flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <button
-              type="button"
-              disabled={currentIndex <= 0}
-              onClick={handlePrevLesson}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#d1d7dc] bg-white text-xs font-bold text-[#2d2f31] hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors shadow-2xs"
-            >
-              <Icon name="arrow_back" size={14} />
-              <span>Previous</span>
-            </button>
-
-            <div className="text-center min-w-0 flex-1 px-2">
-              <span className="text-xs sm:text-sm font-extrabold text-[#2d2f31] truncate block">
+          <div className="px-3 sm:px-8 py-3 bg-[#f7f9fa] border-b border-[#d1d7dc] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 shrink-0">
+            <div className="order-1 sm:order-2 text-left sm:text-center min-w-0 sm:flex-1 px-0 sm:px-2">
+              <span className="text-xs sm:text-sm font-extrabold text-[#2d2f31] line-clamp-1 block">
                 {lessonDisplayMap.get(activeLesson?.id)?.underPlayerTitle ||
                   activeLesson?.title ||
                   'Lecture'}
               </span>
-              <span className="text-[11px] text-slate-500 font-medium">
+              <span className="text-[11px] text-slate-500 font-medium block truncate">
                 {activeLesson?.duration ||
                   (lessonDisplayMap.get(activeLesson?.id)?.isArticle ? 'Article' : '10:00')}{' '}
                 •{' '}
@@ -485,7 +477,29 @@ export function VerificationCoursePlayer({
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="order-2 sm:order-1 flex items-center justify-between sm:justify-start gap-2">
+              <button
+                type="button"
+                disabled={currentIndex <= 0}
+                onClick={handlePrevLesson}
+                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded border border-[#d1d7dc] bg-white text-xs font-bold text-[#2d2f31] hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors shadow-2xs"
+              >
+                <Icon name="arrow_back" size={14} />
+                <span>Prev</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={currentIndex >= allLessons.length - 1}
+                onClick={handleNextLesson}
+                className="sm:hidden flex items-center gap-1 px-3 py-1.5 rounded bg-[#2d2f31] hover:bg-black text-white text-xs font-bold disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors shadow-2xs"
+              >
+                <span>Next</span>
+                <Icon name="arrow_forward" size={14} />
+              </button>
+            </div>
+
+            <div className="order-3 flex items-center flex-wrap gap-1.5 sm:gap-2">
               {activeLessonHasResources && (
                 <div className="relative resource-dropdown-container">
                   <button
@@ -635,7 +649,7 @@ export function VerificationCoursePlayer({
                 type="button"
                 disabled={currentIndex >= allLessons.length - 1}
                 onClick={handleNextLesson}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#2d2f31] hover:bg-black text-white text-xs font-bold disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors shadow-2xs"
+                className="hidden sm:flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-[#2d2f31] hover:bg-black text-white text-xs font-bold disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors shadow-2xs"
               >
                 <span>Next</span>
                 <Icon name="arrow_forward" size={14} />
@@ -643,8 +657,166 @@ export function VerificationCoursePlayer({
             </div>
           </div>
 
+          {/* 2B-MOBILE. MOBILE CURRICULUM / OVERVIEW SWITCHER (< lg) */}
+          <div className="lg:hidden border-b border-[#d1d7dc] bg-white px-3 pt-2 flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileSectionTab('CURRICULUM')}
+              className={`flex-1 py-2.5 text-xs font-extrabold border-b-2 transition-colors cursor-pointer ${
+                mobileSectionTab === 'CURRICULUM'
+                  ? 'border-[#2d2f31] text-[#2d2f31]'
+                  : 'border-transparent text-slate-500'
+              }`}
+            >
+              Lectures ({allLessons.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileSectionTab('OVERVIEW')}
+              className={`flex-1 py-2.5 text-xs font-extrabold border-b-2 transition-colors cursor-pointer ${
+                mobileSectionTab === 'OVERVIEW'
+                  ? 'border-[#2d2f31] text-[#2d2f31]'
+                  : 'border-transparent text-slate-500'
+              }`}
+            >
+              Overview &amp; Resources
+            </button>
+          </div>
+
+          {/* Mobile Inline Curriculum List (< lg when CURRICULUM tab selected) */}
+          {mobileSectionTab === 'CURRICULUM' && (
+            <div className="lg:hidden bg-white divide-y divide-[#d1d7dc] pb-8">
+              <div className="px-4 py-2.5 bg-[#f7f9fa] text-[11px] text-slate-600 font-semibold flex items-center justify-between">
+                <span>
+                  {allSections.length} modules • {allLessons.length} lectures
+                </span>
+                <span>{totalCourseDurationFormatted}</span>
+              </div>
+              {allSections.map((sec: any, sIdx: number) => {
+                const isExpanded = expandedSectionIds.includes(sec.id);
+                const secLessons = sec.lessons || [];
+                const secCompletedCount = secLessons.filter((l: any) =>
+                  completedLessonIds.includes(l.id)
+                ).length;
+
+                return (
+                  <div key={`mob-${sec.id}`}>
+                    <button
+                      type="button"
+                      onClick={() => toggleSection(sec.id)}
+                      className="w-full px-4 py-3 flex justify-between items-start bg-[#f7f9fa] text-left cursor-pointer"
+                    >
+                      <div className="flex-1 pr-2">
+                        <span className="text-[10px] font-extrabold text-slate-500 block uppercase tracking-wider mb-0.5">
+                          Module {sIdx + 1}
+                        </span>
+                        <span className="text-xs font-bold text-[#2d2f31] block leading-snug">
+                          {cleanSectionTitle(sec.title, sIdx + 1)}
+                        </span>
+                        <span className="text-[11px] text-slate-500 mt-0.5 block font-medium">
+                          {secCompletedCount} / {secLessons.length} checked
+                        </span>
+                      </div>
+                      <Icon
+                        name={isExpanded ? 'expand_less' : 'expand_more'}
+                        size={18}
+                        className="text-slate-600 mt-0.5"
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div className="divide-y divide-[#d1d7dc]/40 bg-white">
+                        {secLessons.map((les: any) => {
+                          const isCompleted = completedLessonIds.includes(les.id);
+                          const isActive = activeLessonId === les.id;
+                          const itemInfo = lessonDisplayMap.get(les.id);
+                          const isQuizItem =
+                            les.type === 'QUIZ' ||
+                            (les.quizData && (!les.videoUrl || les.videoUrl.startsWith('blob:'))) ||
+                            (itemInfo?.isQuiz ?? false);
+                          const isArticleItem =
+                            !isQuizItem &&
+                            (les.type === 'TEXT' ||
+                              (les.content && (!les.videoUrl || les.videoUrl.startsWith('blob:'))) ||
+                              (itemInfo?.isArticle ?? false));
+                          const isPdfItem =
+                            !isQuizItem &&
+                            !isArticleItem &&
+                            (les.type === 'PDF' ||
+                              (les.pdfUrl && (!les.videoUrl || les.videoUrl.startsWith('blob:'))));
+
+                          return (
+                            <div
+                              key={`mob-les-${les.id}`}
+                              onClick={() => {
+                                handleSelectLesson(les.id, true);
+                                if (typeof window !== 'undefined') {
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }
+                              }}
+                              className={`p-3.5 flex items-start gap-3 transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-indigo-50/70 border-l-4 border-l-[#2d2f31]'
+                                  : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isCompleted}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleLocalComplete(les.id);
+                                }}
+                                onClick={(e) => e.stopPropagation()}
+                                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#2d2f31] focus:ring-0 cursor-pointer shrink-0"
+                              />
+                              <div className="flex-1 min-w-0">
+                                <span
+                                  className={`text-xs block leading-snug ${
+                                    isActive
+                                      ? 'font-extrabold text-[#2d2f31]'
+                                      : 'text-slate-800 font-semibold'
+                                  }`}
+                                >
+                                  {itemInfo?.sidebarTitle || les.title}
+                                </span>
+                                <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1">
+                                  <Icon
+                                    name={
+                                      isQuizItem
+                                        ? 'quiz'
+                                        : isPdfItem
+                                        ? 'picture_as_pdf'
+                                        : isArticleItem
+                                        ? 'article'
+                                        : 'movie'
+                                    }
+                                    size={12}
+                                  />
+                                  <span>
+                                    {les.duration ||
+                                      (isQuizItem ? 'Quiz' : isArticleItem ? 'Article' : '10:00')}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* 2C. COURSE OVERVIEW & RESOURCES TABS */}
-          <div id="lesson-tabs-section" className="flex-1 p-4 sm:p-8 max-w-5xl">
+          <div
+            id="lesson-tabs-section"
+            className={`flex-1 p-4 sm:p-8 max-w-5xl ${
+              mobileSectionTab === 'CURRICULUM' ? 'hidden lg:block' : 'block'
+            }`}
+          >
             <LessonTabs
               courseId={course?.id}
               courseTitle={course?.title}
@@ -690,16 +862,6 @@ export function VerificationCoursePlayer({
             </span>
           </button>
         )}
-
-        {/* Mobile Curriculum Drawer Toggle */}
-        <button
-          type="button"
-          onClick={() => setIsMobileCurriculumOpen(true)}
-          className="lg:hidden fixed bottom-6 right-5 z-40 bg-[#2d2f31] hover:bg-black text-white px-4 py-3 rounded-full text-xs font-bold flex items-center gap-2 shadow-2xl border border-white/20 cursor-pointer"
-        >
-          <Icon name="menu_book" size={16} />
-          <span>Curriculum ({allLessons.length})</span>
-        </button>
 
         {/* 2D. RIGHT SIDEBAR: FULL UNLOCKED CURRICULUM (Desktop) */}
         {isSidebarOpen && (

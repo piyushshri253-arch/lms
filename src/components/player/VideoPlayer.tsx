@@ -444,7 +444,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       className={`w-full bg-black relative flex items-center justify-center group select-none transition-all outline-none ${
         isFullscreen
           ? 'fixed inset-0 z-[999999] w-screen h-screen max-w-none max-h-none rounded-none aspect-auto m-0 p-0 overflow-hidden'
-          : 'h-full aspect-video max-h-[78vh] rounded-2xl overflow-hidden'
+          : 'h-full aspect-video max-h-[78vh] rounded-none sm:rounded-2xl overflow-hidden'
       }`}
     >
       {/* 1. YouTube Stream Embed */}
@@ -616,24 +616,26 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       {!isEmbed && resolvedVideoUrl && !resolvedVideoUrl.startsWith('blob:') && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent flex flex-col justify-end px-5 pb-3 pt-4 gap-2 z-20 transition-opacity duration-200 opacity-0 group-hover:opacity-100"
+          className={`absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent flex flex-col justify-end px-3 sm:px-5 pb-2.5 sm:pb-3 pt-4 gap-1.5 sm:gap-2 z-20 transition-opacity duration-200 ${
+            !isPlaying ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
+          }`}
         >
           {/* Scrubber */}
           <div
             onClick={handleSeek}
-            className="w-full h-1.5 hover:h-2.5 bg-white/20 hover:bg-white/30 rounded-full relative cursor-pointer transition-all duration-150 group/scrubber"
+            className="w-full h-2 sm:h-1.5 hover:h-2.5 bg-white/25 hover:bg-white/35 rounded-full relative cursor-pointer transition-all duration-150 group/scrubber"
           >
             <div
               className="absolute left-0 top-0 h-full bg-primary rounded-full relative"
               style={{ width: `${progressPercent}%` }}
             >
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full shadow opacity-0 group-hover/scrubber:opacity-100 transition-opacity" />
+              <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full shadow opacity-100 sm:opacity-0 sm:group-hover/scrubber:opacity-100 transition-opacity" />
             </div>
           </div>
 
           {/* Action Buttons & Time Matrix */}
           <div className="flex items-center justify-between text-white text-xs">
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2.5 sm:gap-4">
               <button
                 type="button"
                 onClick={(e) => {
