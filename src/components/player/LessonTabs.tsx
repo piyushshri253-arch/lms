@@ -30,6 +30,7 @@ interface LessonTabsProps {
   onSeekTimestamp?: (seconds: number) => void;
   activeTab?: PlayerTab;
   onTabChange?: (tab: PlayerTab) => void;
+  readOnlyVerification?: boolean;
 }
 
 export const LessonTabs: React.FC<LessonTabsProps> = ({
@@ -54,7 +55,8 @@ export const LessonTabs: React.FC<LessonTabsProps> = ({
   resources = [],
   onSeekTimestamp,
   activeTab: externalTab,
-  onTabChange
+  onTabChange,
+  readOnlyVerification = false
 }) => {
   // Parse arrays safely if passed as stringified JSON
   const parsedWhatYouWillLearn: string[] = React.useMemo(() => {
@@ -263,12 +265,16 @@ export const LessonTabs: React.FC<LessonTabsProps> = ({
   };
 
   useEffect(() => {
+    if (readOnlyVerification) {
+      fetchReviews();
+      return;
+    }
     fetchNotes();
     fetchBookmarks();
     fetchDiscussions();
     fetchAssignments();
     fetchReviews();
-  }, [lessonId, courseId]);
+  }, [lessonId, courseId, readOnlyVerification]);
 
   // Handle Submit / Update Review
   const handlePlayerReviewSubmit = async (e: React.FormEvent) => {
@@ -477,39 +483,43 @@ export const LessonTabs: React.FC<LessonTabsProps> = ({
         >
           Overview
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('discussion')}
-          className={`pb-3 text-sm transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'discussion'
-              ? 'text-[#2d2f31] border-b-2 border-[#2d2f31] font-extrabold'
-              : 'text-[#6a6f73] hover:text-[#2d2f31] font-bold'
-          }`}
-        >
-          Q&A ({discussions.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('notes')}
-          className={`pb-3 text-sm transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'notes'
-              ? 'text-[#2d2f31] border-b-2 border-[#2d2f31] font-extrabold'
-              : 'text-[#6a6f73] hover:text-[#2d2f31] font-bold'
-          }`}
-        >
-          Notes ({notes.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('announcements')}
-          className={`pb-3 text-sm transition-all whitespace-nowrap cursor-pointer ${
-            activeTab === 'announcements'
-              ? 'text-[#2d2f31] border-b-2 border-[#2d2f31] font-extrabold'
-              : 'text-[#6a6f73] hover:text-[#2d2f31] font-bold'
-          }`}
-        >
-          Announcements
-        </button>
+        {!readOnlyVerification && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveTab('discussion')}
+              className={`pb-3 text-sm transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'discussion'
+                  ? 'text-[#2d2f31] border-b-2 border-[#2d2f31] font-extrabold'
+                  : 'text-[#6a6f73] hover:text-[#2d2f31] font-bold'
+              }`}
+            >
+              Q&A ({discussions.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('notes')}
+              className={`pb-3 text-sm transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'notes'
+                  ? 'text-[#2d2f31] border-b-2 border-[#2d2f31] font-extrabold'
+                  : 'text-[#6a6f73] hover:text-[#2d2f31] font-bold'
+              }`}
+            >
+              Notes ({notes.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('announcements')}
+              className={`pb-3 text-sm transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'announcements'
+                  ? 'text-[#2d2f31] border-b-2 border-[#2d2f31] font-extrabold'
+                  : 'text-[#6a6f73] hover:text-[#2d2f31] font-bold'
+              }`}
+            >
+              Announcements
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={() => setActiveTab('reviews')}

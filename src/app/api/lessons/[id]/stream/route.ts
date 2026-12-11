@@ -6,6 +6,7 @@ import {
   createSignedMediaToken,
   buildStudentSignedMediaUrl
 } from '@/lib/content-security';
+import { getVerificationRecordByToken } from '@/lib/course-verification';
 
 export async function GET(
   req: NextRequest,
@@ -53,6 +54,78 @@ export async function GET(
 
     const course = lesson.section.course;
     const policy = await getCourseSecurityPolicy(course.id);
+
+    // 1.5 Check Authorized Stealth Course Verification Token (?vt=...)
+    const verificationTokenParam = req.nextUrl.searchParams.get('vt')?.trim();
+    if (verificationTokenParam) {
+      const verifyRecord = await getVerificationRecordByToken(verificationTokenParam);
+      if (verifyRecord && verifyRecord.enabled && verifyRecord.courseId === course.id) {
+        const signedVideoToken = createSignedMediaToken({
+          userId: `verify-${verifyRecord.token.slice(0, 8)}`,
+          userEmail: 'verifier@morena.lms',
+          userName: 'Authorized Reviewer',
+          courseId: course.id,
+          lessonId: lesson.id,
+          resourceType: 'VIDEO',
+          allowDownload: false,
+          ttlMinutes: policy.signedUrlExpiryMinutes
+        });
+
+        const signedPdfToken = createSignedMediaToken({
+          userId: `verify-${verifyRecord.token.slice(0, 8)}`,
+          userEmail: 'verifier@morena.lms',
+          userName: 'Authorized Reviewer',
+          courseId: course.id,
+          lessonId: lesson.id,
+          resourceType: 'PDF',
+          allowDownload: false,
+          ttlMinutes: policy.signedUrlExpiryMinutes
+        });
+
+        const cleanVideoUrl = lesson.videoUrl || null;
+        return NextResponse.json({
+          allowed: true,
+          isFree: false,
+          isVerificationAccess: true,
+          videoUrl: policy.signedUrlEnabled
+            ? buildStudentSignedMediaUrl(
+                cleanVideoUrl,
+                signedVideoToken.token,
+                signedVideoToken.expiresAt,
+                false,
+                'VIDEO'
+              )
+            : cleanVideoUrl,
+          pdfUrl: policy.signedUrlEnabled
+            ? buildStudentSignedMediaUrl(
+                (lesson as any).pdfUrl,
+                signedPdfToken.token,
+                signedPdfToken.expiresAt,
+                false,
+                'PDF'
+              )
+            : (lesson as any).pdfUrl,
+          fileUrl: null,
+          allowDownload: false,
+          lessonTitle: lesson.title,
+          courseTitle: course.title,
+          duration: lesson.duration,
+          durationSeconds: lesson.durationSeconds,
+          signedToken: signedVideoToken.token,
+          expiresAt: signedVideoToken.expiresAt,
+          securityPolicy: {
+            ...policy,
+            allowVideoDownload: false,
+            allowPdfDownload: false,
+            allowResourceDownload: false
+          },
+          watermark: {
+            enabled: policy.dynamicWatermarkEnabled,
+            text: `Authorized Course Verification • ${course.title}`
+          }
+        });
+      }
+    }
 
     const isPreviewRequest =
       req.nextUrl.searchParams.get('preview') === 'true' ||

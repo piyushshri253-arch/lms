@@ -25,10 +25,14 @@ export default function SuperAdminCoursesPage() {
   const [createLevel, setCreateLevel] = useState('ALL_LEVELS');
   const [createStatus, setCreateStatus] = useState('PUBLISHED');
 
-  // Edit / Curriculum Builder State
+  // Curriculum Builder State
   const [selectedCourse, setSelectedCourse] = useState<any>(null);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isCurriculumOpen, setIsCurriculumOpen] = useState(false);
+
+  // Skill India / Stealth Verification Link Modal State
+  const [verifyModalCourse, setVerifyModalCourse] = useState<any>(null);
+  const [verifyActionLoading, setVerifyActionLoading] = useState<string | null>(null);
   const [newSectionTitle, setNewSectionTitle] = useState('');
   const [newLessonSectionId, setNewLessonSectionId] = useState('');
   const [newLessonTitle, setNewLessonTitle] = useState('');
@@ -207,6 +211,66 @@ export default function SuperAdminCoursesPage() {
     } catch {}
   };
 
+  const buildFullVerificationUrl = (path?: string | null) => {
+    if (!path) return '';
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}${path}`;
+    }
+    return path;
+  };
+
+  const handleVerificationLinkAction = async (
+    course: any,
+    action: 'GENERATE' | 'REGENERATE' | 'ENABLE' | 'DISABLE' | 'REVOKE',
+    copyAfter = false
+  ) => {
+    setVerifyActionLoading(course.id);
+    try {
+      const res = await fetch('/api/super-admin/courses/verification-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          courseId: course.id,
+          action
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Action failed');
+
+      const newLink = data.verificationLink || null;
+      setCourses((prev) =>
+        prev.map((item) =>
+          item.id === course.id ? { ...item, verificationLink: newLink } : item
+        )
+      );
+      if (verifyModalCourse?.id === course.id) {
+        setVerifyModalCourse((prev: any) =>
+          prev ? { ...prev, verificationLink: newLink } : null
+        );
+      }
+
+      if (copyAfter && newLink?.path && typeof window !== 'undefined' && navigator.clipboard) {
+        const fullUrl = buildFullVerificationUrl(newLink.path);
+        await navigator.clipboard.writeText(fullUrl).catch(() => {});
+        showToast({
+          title: 'Verification Link Ready & Copied! 🔗',
+          description: 'Paste this secret link on Skill India for full course inspection.',
+          type: 'success'
+        });
+      } else {
+        showToast({
+          title: action === 'DISABLE' ? 'Link Disabled' : action === 'REVOKE' ? 'Link Revoked' : 'Verification Link Updated',
+          description: data.message,
+          type: action === 'DISABLE' || action === 'REVOKE' ? 'info' : 'success'
+        });
+      }
+    } catch (err: any) {
+      showToast({ title: 'Error', description: err.message, type: 'error' });
+    } finally {
+      setVerifyActionLoading(null);
+    }
+  };
+
   const handleDeleteCurriculumItem = async (type: 'SECTION' | 'LESSON', id: string) => {
     if (!confirm(`Delete this ${type.toLowerCase()}?`)) return;
     try {
@@ -356,6 +420,87 @@ export default function SuperAdminCoursesPage() {
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Stealth Verification Link Bar (Skill India / Partner Review) */}
+            <div className="px-5 pb-3">
+              {c.verificationLink ? (
+                <div className="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        c.verificationLink.enabled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-900 leading-none">
+                        Verification Link • {c.verificationLink.enabled ? 'Active' : 'Paused'}
+                      </p>
+                      <p className="text-[11px] font-mono text-indigo-700 truncate mt-0.5">
+                        {c.verificationLink.path}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildFullVerificationUrl(c.verificationLink.path);
+                        if (typeof window !== 'undefined' && navigator.clipboard) {
+                          navigator.clipboard.writeText(url);
+                          showToast({
+                            title: 'Secret Link Copied! 📋',
+                            description: 'Ready to paste on Skill India for direct video inspection.',
+                            type: 'success'
+                          });
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Copy secret verification link"
+                    >
+                      <Icon name="content_copy" size={13} />
+                      <span>Copy</span>
+                    </button>
+                    {c.verificationLink.enabled && (
+                      <a
+                        href={c.verificationLink.path}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-1.5 rounded-lg bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer"
+                        title="Open verification player in new tab"
+                      >
+                        <Icon name="open_in_new" size={14} />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setVerifyModalCourse(c)}
+                      className="p-1.5 rounded-lg bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer"
+                      title="Manage / Disable / Regenerate verification link"
+                    >
+                      <Icon name="settings" size={14} />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={verifyActionLoading === c.id}
+                  onClick={() => handleVerificationLinkAction(c, 'GENERATE', true)}
+                  className="w-full py-2 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer transition-colors"
+                >
+                  <Icon
+                    name={verifyActionLoading === c.id ? 'sync' : 'verified_user'}
+                    size={15}
+                    className={verifyActionLoading === c.id ? 'animate-spin' : ''}
+                  />
+                  <span>
+                    {verifyActionLoading === c.id
+                      ? 'Generating Secret Link...'
+                      : 'Generate Verification Link (Skill India)'}
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Actions Toolbar */}
@@ -668,6 +813,140 @@ export default function SuperAdminCoursesPage() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Manage Stealth Verification Link Modal */}
+      <Modal
+        isOpen={Boolean(verifyModalCourse)}
+        onClose={() => setVerifyModalCourse(null)}
+        maxWidth="md"
+        title="Stealth Course Verification Link"
+        subtitle={verifyModalCourse?.title}
+      >
+        {verifyModalCourse && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 space-y-1.5">
+              <p className="font-extrabold flex items-center gap-1.5">
+                <Icon name="verified_user" size={16} className="text-indigo-700" />
+                <span>Private Skill India Verification Access</span>
+              </p>
+              <p className="text-[11px] text-indigo-900/80 leading-relaxed">
+                This unguessable link opens the exact Student Portal Video Player with all modules &amp; videos unlocked — without signup or payment. Normal website visitors &amp; Google Search cannot discover this link.
+              </p>
+            </div>
+
+            {verifyModalCourse.verificationLink ? (
+              <>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface">
+                      Secret Verification URL
+                    </label>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                        verifyModalCourse.verificationLink.enabled
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {verifyModalCourse.verificationLink.enabled ? 'Active' : 'Disabled (404)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={buildFullVerificationUrl(verifyModalCourse.verificationLink.path)}
+                      className="flex-1 bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-xs font-mono text-on-surface select-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = buildFullVerificationUrl(verifyModalCourse.verificationLink.path);
+                        if (typeof window !== 'undefined' && navigator.clipboard) {
+                          navigator.clipboard.writeText(url);
+                          showToast({ title: 'Copied!', description: 'Verification link copied to clipboard.', type: 'success' });
+                        }
+                      }}
+                      className="px-3.5 py-2 bg-primary text-on-primary rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  {verifyModalCourse.verificationLink.enabled ? (
+                    <button
+                      type="button"
+                      disabled={verifyActionLoading === verifyModalCourse.id}
+                      onClick={() => handleVerificationLinkAction(verifyModalCourse, 'DISABLE')}
+                      className="py-2.5 px-3 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Icon name="pause_circle" size={16} />
+                      <span>Disable Link (Pause)</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={verifyActionLoading === verifyModalCourse.id}
+                      onClick={() => handleVerificationLinkAction(verifyModalCourse, 'ENABLE')}
+                      className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Icon name="play_circle" size={16} />
+                      <span>Enable Link</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={verifyActionLoading === verifyModalCourse.id}
+                    onClick={() => handleVerificationLinkAction(verifyModalCourse, 'REGENERATE', true)}
+                    className="py-2.5 px-3 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Icon name="refresh" size={16} />
+                    <span>New Secret Token</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-outline-variant/40">
+                  <button
+                    type="button"
+                    disabled={verifyActionLoading === verifyModalCourse.id}
+                    onClick={() => handleVerificationLinkAction(verifyModalCourse, 'REVOKE')}
+                    className="text-xs font-bold text-rose-600 hover:text-rose-800 cursor-pointer flex items-center gap-1"
+                  >
+                    <Icon name="delete_forever" size={15} />
+                    <span>Revoke &amp; Delete Link</span>
+                  </button>
+
+                  {verifyModalCourse.verificationLink.enabled && (
+                    <a
+                      href={verifyModalCourse.verificationLink.path}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <span>Open Player Preview</span>
+                      <Icon name="open_in_new" size={14} />
+                    </a>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="text-center py-4">
+                <button
+                  type="button"
+                  disabled={verifyActionLoading === verifyModalCourse.id}
+                  onClick={() => handleVerificationLinkAction(verifyModalCourse, 'GENERATE', true)}
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Generate Verification Link Now
+                </button>
+              </div>
+            )}
           </div>
         )}
       </Modal>

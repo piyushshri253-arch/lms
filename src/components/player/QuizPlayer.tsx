@@ -12,6 +12,7 @@ interface QuizPlayerProps {
   quizData?: QuizConfig | string | null;
   isFinalAssignment?: boolean;
   certificateNumber?: string;
+  skipServerSubmit?: boolean;
   onPass?: () => void;
   onPassResult?: (result: {
     scorePercent: number;
@@ -31,6 +32,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
   quizData,
   isFinalAssignment = false,
   certificateNumber,
+  skipServerSubmit = false,
   onPass,
   onPassResult,
   onAutoAdvanceNext,
@@ -164,8 +166,8 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({
       const calculatedPercent = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 100;
       const calculatedPassed = calculatedPercent >= passingScore;
 
-      // 1. Try server-side scoring if lessonId is present
-      if (lessonId) {
+      // 1. Try server-side scoring if lessonId is present and not read-only verification mode
+      if (lessonId && !skipServerSubmit) {
         try {
           const payloadAnswers = questions.map((q, idx) => ({
             questionId: q.id || `q_${idx}`,

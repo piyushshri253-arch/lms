@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireSuperAdmin } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { getVerificationRecordsByCourseIds } from '@/lib/course-verification';
 
 export async function GET(request: Request) {
   try {
@@ -41,6 +42,8 @@ export async function GET(request: Request) {
       orderBy: { createdAt: 'desc' }
     });
 
+    const verificationMap = await getVerificationRecordsByCourseIds(courses.map((c) => c.id));
+
     const formatted = courses.map((c) => {
       const allLessons = c.sections.flatMap((s) => s.lessons);
       const totalRevenue = c.orders
@@ -51,6 +54,8 @@ export async function GET(request: Request) {
         c.reviews.length > 0
           ? Math.round((c.reviews.reduce((sum, r) => sum + r.rating, 0) / c.reviews.length) * 10) / 10
           : 5.0;
+
+      const verifyRec = verificationMap.get(c.id);
 
       return {
         id: c.id,
@@ -80,6 +85,15 @@ export async function GET(request: Request) {
         reviewsCount: c.reviews.length,
         avgRating,
         revenue: Math.round(totalRevenue * 100) / 100,
+        verificationLink: verifyRec
+          ? {
+              token: verifyRec.token,
+              enabled: verifyRec.enabled,
+              label: verifyRec.label,
+              path: `/v/${verifyRec.token}`,
+              updatedAt: verifyRec.updatedAt
+            }
+          : null,
         createdAt: c.createdAt.toISOString().split('T')[0]
       };
     });

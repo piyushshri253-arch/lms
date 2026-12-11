@@ -10,6 +10,7 @@ interface VideoPlayerProps {
   thumbnail?: string;
   duration?: string;
   isFree?: boolean;
+  verificationToken?: string;
   autoPlay?: boolean;
   onLessonComplete?: () => void;
   onVideoEnded?: () => void;
@@ -28,6 +29,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   thumbnail,
   duration = '12:00',
   isFree = false,
+  verificationToken,
   autoPlay = false,
   onLessonComplete,
   onVideoEnded,
@@ -195,7 +197,11 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
 
       try {
-        const query = isFree ? '?preview=true&review=true' : '';
+        const query = verificationToken
+          ? `?vt=${encodeURIComponent(verificationToken)}`
+          : isFree
+          ? '?preview=true&review=true'
+          : '';
         const res = await fetch(`/api/lessons/${lessonId}/stream${query}`);
         const data = await res.json();
         if (isMounted) {
@@ -244,7 +250,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [lessonId, videoUrl, isFree]);
+  }, [lessonId, videoUrl, isFree, verificationToken]);
 
   // Handle Auto-Play when switched to from another lesson or enabled
   useEffect(() => {

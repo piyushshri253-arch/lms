@@ -12,6 +12,7 @@ interface ArticlePlayerProps {
   pdfUrl?: string | null;
   fileUrl?: string | null;
   allowDownload?: boolean;
+  verificationToken?: string;
   duration?: string;
   isCompleted?: boolean;
   hasNextLesson?: boolean;
@@ -27,6 +28,7 @@ export const ArticlePlayer: React.FC<ArticlePlayerProps> = ({
   pdfUrl,
   fileUrl,
   allowDownload = false,
+  verificationToken,
   duration = '05:00',
   isCompleted,
   hasNextLesson = false,
@@ -66,7 +68,8 @@ export const ArticlePlayer: React.FC<ArticlePlayerProps> = ({
       }
 
       try {
-        const res = await fetch(`/api/lessons/${lessonId}/stream`);
+        const query = verificationToken ? `?vt=${encodeURIComponent(verificationToken)}` : '';
+        const res = await fetch(`/api/lessons/${lessonId}/stream${query}`);
         const data = await res.json();
         if (!isMounted) return;
 
@@ -91,7 +94,7 @@ export const ArticlePlayer: React.FC<ArticlePlayerProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [lessonId, pdfUrl, fileUrl, type]);
+  }, [lessonId, pdfUrl, fileUrl, type, verificationToken]);
 
   if (accessError) {
     return (
