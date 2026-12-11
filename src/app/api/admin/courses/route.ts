@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAdminApiGuard } from '@/lib/api-guard';
+import { getVerificationRecordsByCourseIds } from '@/lib/course-verification';
 
 export async function GET(request: Request) {
   try {
@@ -64,8 +65,11 @@ export async function GET(request: Request) {
       }
     }
 
+    const verificationMap = await getVerificationRecordsByCourseIds(courseIds);
+
     const mapped = courses.map((c) => {
       const verState = versionMap.get(c.id);
+      const verifyRec = verificationMap.get(c.id);
       const hasDraftVersion = Boolean(
         c.status === 'PUBLISHED' &&
         verState &&
@@ -91,6 +95,15 @@ export async function GET(request: Request) {
         reviewsCount: c._count?.reviews || 0,
         modulesCount: c._count?.sections || 0,
         rating: 4.9,
+        verificationLink: verifyRec
+          ? {
+              token: verifyRec.token,
+              enabled: verifyRec.enabled,
+              label: verifyRec.label,
+              path: `/v/${verifyRec.token}`,
+              updatedAt: verifyRec.updatedAt
+            }
+          : null,
         createdAt: c.createdAt
       };
     });
