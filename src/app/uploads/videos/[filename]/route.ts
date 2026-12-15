@@ -225,6 +225,8 @@ async function authorizeMediaRequest(
     })
   ]);
 
+  // Intentional public-image policy: unlinked storefront/course-thumbnail images (not attached to any lesson or course)
+  // are served publicly, while any image linked to a lesson or course requires full authorization.
   const isPublicImage = PUBLIC_IMAGE_EXTENSIONS.has(ext) && linkedLessons.length === 0 && linkedAssets.every((a) => !a.courseId && !a.lessonId);
   if (isPublicImage) {
     return { error: null, isProtected: false, allowDownload: true };
