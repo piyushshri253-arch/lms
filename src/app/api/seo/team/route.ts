@@ -1,18 +1,57 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, verifyPassword, getCurrentUser } from '@/lib/auth';
+import { hashPassword, verifyPassword, getCurrentUser, isAdminRole, AuthSessionUser } from '@/lib/auth';
 
 const SETTING_ASSIGNMENTS_KEY = 'seo_team_assignments';
+const SEO_ROLES = ['SEO_SPECIALIST', 'SEO_MANAGER', 'SEO'];
+const SEO_MANAGER_ALLOWED_ROLES = ['SUPER_ADMIN', 'ADMIN', 'LMS_ADMIN', 'SALES_ADMIN', 'SEO_MANAGER'];
+
+function hasSeoReadAccess(user: AuthSessionUser): boolean {
+  return isAdminRole(user.role) || SEO_ROLES.includes(user.role);
+}
+
+function hasSeoManagerAccess(user: AuthSessionUser): boolean {
+  if (user.role === 'SUPER_ADMIN' || user.role === 'LMS_ADMIN' || user.role === 'SALES_ADMIN') {
+    return true;
+  }
+  if (user.role === 'SEO_MANAGER') return true;
+  if (user.role === 'ADMIN') {
+    return Boolean(
+      user.permissions?.includes('ALL') ||
+      user.permissions?.includes('seo.manage') ||
+      user.permissions?.includes('admin.manage')
+    );
+  }
+  return false;
+}
+
+function canManageTargetSpecialist(actor: AuthSessionUser, targetRole: string): boolean {
+  if (actor.role === 'SUPER_ADMIN') return true;
+  if (isAdminRole(actor.role)) {
+    return targetRole !== 'SUPER_ADMIN' && hasSeoManagerAccess(actor);
+  }
+  if (actor.role === 'SEO_MANAGER') {
+    return targetRole === 'SEO_SPECIALIST' || targetRole === 'SEO';
+  }
+  return false;
+}
 
 export async function GET(req: NextRequest) {
   try {
-    // 1. Fetch all SEO users from User table
-    let specialists = await prisma.user.findMany({
-      where: {
-        role: {
-          in: ['SEO_SPECIALIST', 'SEO_MANAGER', 'SEO']
-        }
-      },
+    const actor = await getCurrentUser();
+    if (!actor) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
+    if (!hasSeoReadAccess(actor)) {
+      return NextResponse.json({ error: 'Forbidden: SEO Portal privileges required.' }, { status: 403 });
+    }
+
+    const canViewAll = hasSeoManagerAccess(actor);
+
+    const specialists = await prisma.user.findMany({
+      where: canViewAll
+        ? { role: { in: SEO_ROLES } }
+        : { id: actor.id, role: { in: SEO_ROLES } },
       select: {
         id: true,
         name: true,
@@ -28,68 +67,6 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: 'asc' }
     });
 
-    // 2. If fewer than 3 team members exist, seed standard specialists for realistic testing
-    if (specialists.length < 3) {
-      const defaultPw = await hashPassword('password123');
-      const seedMembers = [
-        {
-          name: 'Aman Sharma',
-          email: 'aman.ads@morenateach.com',
-          role: 'SEO_SPECIALIST',
-          customRole: 'Google Ads & PPC Specialist',
-          phone: '+91 98765 43210'
-        },
-        {
-          name: 'Neha Patel',
-          email: 'neha.meta@morenateach.com',
-          role: 'SEO_SPECIALIST',
-          customRole: 'Meta Ads & Creative Specialist',
-          phone: '+91 98765 43211'
-        }
-      ];
-
-      for (const sm of seedMembers) {
-        const exists = await prisma.user.findFirst({ where: { email: sm.email } });
-        if (!exists) {
-          await prisma.user.create({
-            data: {
-              name: sm.name,
-              email: sm.email,
-              password: defaultPw,
-              role: sm.role,
-              customRole: sm.customRole,
-              phone: sm.phone,
-              status: 'ACTIVE',
-              emailVerified: true
-            }
-          });
-        }
-      }
-
-      // Re-fetch specialists
-      specialists = await prisma.user.findMany({
-        where: {
-          role: {
-            in: ['SEO_SPECIALIST', 'SEO_MANAGER', 'SEO']
-          }
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-          role: true,
-          customRole: true,
-          status: true,
-          avatar: true,
-          createdAt: true,
-          lastLoginAt: true
-        },
-        orderBy: { createdAt: 'asc' }
-      });
-    }
-
-    // 3. Read assignments to attach stats
     let assignments: any[] = [];
     try {
       const row = await prisma.platformSetting.findUnique({
@@ -101,14 +78,17 @@ export async function GET(req: NextRequest) {
     } catch {}
 
     const teamWithStats = specialists.map((member) => {
-      const memberTasks = assignments.filter((a) => a.specialistId === member.id || a.specialistEmail === member.email);
+      const memberTasks = assignments.filter(
+        (a) => a.specialistId === member.id || a.specialistEmail === member.email
+      );
       const completed = memberTasks.filter((a) => a.status === 'COMPLETED');
       const inProgress = memberTasks.filter((a) => a.status === 'IN_PROGRESS' || a.status === 'SUBMITTED');
       const adsTasks = memberTasks.filter((a) => a.taskType === 'GOOGLE_ADS' || a.taskType === 'META_ADS');
-      
-      const avgProgress = memberTasks.length > 0
-        ? Math.round(memberTasks.reduce((acc, curr) => acc + (curr.progress || 0), 0) / memberTasks.length)
-        : 0;
+
+      const avgProgress =
+        memberTasks.length > 0
+          ? Math.round(memberTasks.reduce((acc, curr) => acc + (curr.progress || 0), 0) / memberTasks.length)
+          : 0;
 
       return {
         ...member,
@@ -123,25 +103,41 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: true, team: teamWithStats });
   } catch (err: any) {
     console.error('[SEO Team GET Error]:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'Failed to fetch SEO team.' }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await getCurrentUser();
+    if (!actor) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
+    if (!hasSeoManagerAccess(actor) || !SEO_MANAGER_ALLOWED_ROLES.includes(actor.role)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only authorized SEO Managers or Administrators can create SEO accounts.' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const { name, email, password, customRole, phone } = body;
 
-    if (!name || !name.trim()) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 });
     }
-    if (!email || !email.trim()) {
+    if (!email || typeof email !== 'string' || !email.trim()) {
       return NextResponse.json({ error: 'Email address (Login ID) is required' }, { status: 400 });
+    }
+    if (!password || typeof password !== 'string' || password.trim().length < 8) {
+      return NextResponse.json(
+        { error: 'A strong password of at least 8 characters is required.' },
+        { status: 400 }
+      );
     }
 
     const normalizedEmail = email.toLowerCase().trim();
 
-    // Check if user already exists
     const existing = await prisma.user.findFirst({
       where: { email: normalizedEmail }
     });
@@ -153,8 +149,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rawPassword = password?.trim() || 'password123';
-    const hashedPassword = await hashPassword(rawPassword);
+    const hashedPassword = await hashPassword(password.trim());
 
     const newUser = await prisma.user.create({
       data: {
@@ -162,8 +157,8 @@ export async function POST(req: NextRequest) {
         email: normalizedEmail,
         password: hashedPassword,
         role: 'SEO_SPECIALIST',
-        customRole: customRole?.trim() || 'SEO Executive',
-        phone: phone?.trim() || null,
+        customRole: typeof customRole === 'string' && customRole.trim() ? customRole.trim() : 'SEO Executive',
+        phone: typeof phone === 'string' && phone.trim() ? phone.trim() : null,
         status: 'ACTIVE',
         emailVerified: true
       },
@@ -182,17 +177,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       user: newUser,
-      rawPassword,
       message: `Account created successfully for ${newUser.name} with Login ID: ${newUser.email}`
     });
   } catch (err: any) {
     console.error('[SEO Team POST Error]:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'Failed to create SEO specialist.' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
+    const actor = await getCurrentUser();
+    if (!actor) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
+    if (!hasSeoManagerAccess(actor)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only authorized SEO Managers or Administrators can delete SEO accounts.' },
+        { status: 403 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('userId');
 
@@ -200,7 +205,6 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'userId is required' }, { status: 400 });
     }
 
-    // Protect primary SEO manager from deletion
     const target = await prisma.user.findUnique({ where: { id: userId } });
     if (!target) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
@@ -208,64 +212,105 @@ export async function DELETE(req: NextRequest) {
     if (target.email === 'seo@morenateach.com') {
       return NextResponse.json({ error: 'Cannot delete the primary root SEO Administrator account.' }, { status: 403 });
     }
+    if (target.id === actor.id) {
+      return NextResponse.json({ error: 'Cannot delete your own active account.' }, { status: 403 });
+    }
+    if (!SEO_ROLES.includes(target.role) || !canManageTargetSpecialist(actor, target.role)) {
+      return NextResponse.json(
+        { error: 'Forbidden: You are not authorized to delete this account.' },
+        { status: 403 }
+      );
+    }
 
     await prisma.user.delete({ where: { id: userId } });
 
     return NextResponse.json({ success: true, message: `User ${target.name} removed successfully.` });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'Failed to remove user.' }, { status: 500 });
   }
 }
 
 export async function PUT(req: NextRequest) {
   try {
+    const actor = await getCurrentUser();
+    if (!actor) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
+    if (!hasSeoReadAccess(actor)) {
+      return NextResponse.json({ error: 'Forbidden: SEO Portal privileges required.' }, { status: 403 });
+    }
+
     const body = await req.json();
     const { userId, email, name, phone, customRole, currentPassword, newPassword } = body;
 
-    let user = null;
+    let target = null;
     if (userId) {
-      user = await prisma.user.findUnique({ where: { id: userId } });
+      target = await prisma.user.findUnique({ where: { id: userId } });
+    } else if (email && typeof email === 'string') {
+      target = await prisma.user.findFirst({ where: { email: email.toLowerCase().trim() } });
+    } else {
+      target = await prisma.user.findUnique({ where: { id: actor.id } });
     }
-    if (!user && email) {
-      user = await prisma.user.findFirst({ where: { email: email.toLowerCase().trim() } });
-    }
-    if (!user) {
+
+    if (!target) {
       return NextResponse.json({ error: 'Specialist account not found in database.' }, { status: 404 });
     }
 
+    const isSelfUpdate = target.id === actor.id;
+    const isAdminReset = !isSelfUpdate;
+
+    if (isAdminReset && !canManageTargetSpecialist(actor, target.role)) {
+      return NextResponse.json(
+        { error: 'Forbidden: You do not have permission to update this account.' },
+        { status: 403 }
+      );
+    }
+
+    const updateData: any = {};
+
     // Password Update validation
-    if (newPassword) {
-      if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
-        return NextResponse.json({ error: 'New password must be at least 6 characters long.' }, { status: 400 });
+    if (newPassword !== undefined && newPassword !== null && String(newPassword).trim() !== '') {
+      const trimmedNew = String(newPassword).trim();
+      if (trimmedNew.length < 8) {
+        return NextResponse.json(
+          { error: 'New password must be at least 8 characters long.' },
+          { status: 400 }
+        );
       }
-      if (currentPassword) {
-        const isMatch = await verifyPassword(currentPassword, user.password);
+
+      // Self-service password change MUST verify currentPassword
+      if (isSelfUpdate) {
+        if (!currentPassword || typeof currentPassword !== 'string') {
+          return NextResponse.json(
+            { error: 'Current password is required to change your password.' },
+            { status: 400 }
+          );
+        }
+        const isMatch = await verifyPassword(currentPassword, target.password);
         if (!isMatch) {
           return NextResponse.json({ error: 'Current password does not match.' }, { status: 400 });
         }
       }
-      const newHashed = await hashPassword(newPassword.trim());
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { password: newHashed }
-      });
+
+      updateData.password = await hashPassword(trimmedNew);
+      // Invalidate all existing sessions for the target user on password update/reset
+      updateData.sessionVersion = { increment: 1 };
     }
 
-    const updateData: any = {};
     if (name && typeof name === 'string' && name.trim().length >= 2) {
       updateData.name = name.trim();
     }
     if (phone !== undefined) {
-      updateData.phone = phone?.trim() || null;
+      updateData.phone = typeof phone === 'string' && phone.trim() ? phone.trim() : null;
     }
-    if (customRole && typeof customRole === 'string' && customRole.trim()) {
+    if (customRole && typeof customRole === 'string' && customRole.trim() && !isSelfUpdate) {
       updateData.customRole = customRole.trim();
     }
 
-    let updatedUser: any = user;
+    let updatedUser: any = target;
     if (Object.keys(updateData).length > 0) {
       updatedUser = await prisma.user.update({
-        where: { id: user.id },
+        where: { id: target.id },
         data: updateData,
         select: {
           id: true,
@@ -277,7 +322,7 @@ export async function PUT(req: NextRequest) {
           status: true,
           avatar: true,
           createdAt: true
-        } as any
+        }
       });
     }
 
@@ -288,7 +333,7 @@ export async function PUT(req: NextRequest) {
         id: updatedUser.id,
         name: updatedUser.name,
         email: updatedUser.email,
-        phone: (updatedUser as any).phone || null,
+        phone: updatedUser.phone || null,
         role: updatedUser.role,
         customRole: updatedUser.customRole || null
       }

@@ -184,7 +184,8 @@ export function SeoTeamView({
     }));
   };
 
-  const handleCopySinglePassword = (memberId: string, pwd: string = 'password123') => {
+  const handleCopySinglePassword = (memberId: string, pwd: string = '') => {
+    if (!pwd) return;
     navigator.clipboard.writeText(pwd);
     setCopiedId(memberId);
     setTimeout(() => {
@@ -218,7 +219,7 @@ export function SeoTeamView({
       setCreatedCredentials({
         name: data.user.name,
         email: data.user.email,
-        password: data.rawPassword,
+        password: password.trim(),
         role: data.user.customRole || 'SEO Specialist'
       });
 

@@ -3,6 +3,71 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { prisma } from '@/lib/prisma';
+import { getCurrentUser, getReviewerCurrentUser, isAdminRole } from '@/lib/auth';
+import { verifySignedMediaToken } from '@/lib/content-security';
+
+const PROTECTED_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.avi', '.pdf', '.doc', '.docx']);
+
+async function authorizeMediaRequest(req: NextRequest, safeFilename: string): Promise<NextResponse | null> {
+  const ext = path.extname(safeFilename).toLowerCase();
+  const stToken = req.nextUrl.searchParams.get('st_token');
+
+  // If a signed token is present, ALWAYS validate its signature, expiry, and lesson/file binding
+  if (stToken) {
+    const verification = verifySignedMediaToken(stToken);
+    if (!verification.valid || !verification.payload) {
+      return NextResponse.json(
+        { error: verification.error || 'Invalid or expired signed media token.' },
+        { status: 403 }
+      );
+    }
+
+    if (verification.payload.lessonId) {
+      const lesson = await prisma.lesson.findUnique({
+        where: { id: verification.payload.lessonId },
+        select: {
+          videoUrl: true,
+          pdfUrl: true,
+          fileUrl: true,
+          section: { select: { courseId: true } }
+        }
+      });
+      if (!lesson || lesson.section.courseId !== verification.payload.courseId) {
+        return NextResponse.json({ error: 'Token lesson mismatch.' }, { status: 403 });
+      }
+      const urls = [lesson.videoUrl, lesson.pdfUrl, lesson.fileUrl].filter(Boolean) as string[];
+      const matchesFile = urls.some((u) => u.includes(safeFilename));
+      if (!matchesFile) {
+        const asset = await prisma.mediaAsset.findFirst({
+          where: {
+            lessonId: verification.payload.lessonId,
+            url: { endsWith: safeFilename }
+          },
+          select: { id: true }
+        });
+        if (!asset) {
+          return NextResponse.json({ error: 'Token does not authorize this media file.' }, { status: 403 });
+        }
+      }
+    }
+    return null;
+  }
+
+  // Non-protected image/static assets (thumbnails etc.) remain accessible
+  if (!PROTECTED_EXTENSIONS.has(ext)) {
+    return null;
+  }
+
+  // Protected video/document access without st_token requires an authenticated privileged session
+  const user = (await getReviewerCurrentUser()) || (await getCurrentUser());
+  if (!user) {
+    return NextResponse.json({ error: 'Signed media token or authentication required.' }, { status: 401 });
+  }
+  if (isAdminRole(user.role) || user.role === 'REVIEWER' || user.role === 'AUDITOR' || user.role === 'INSTRUCTOR') {
+    return null;
+  }
+  return NextResponse.json({ error: 'Signed media token required for protected course media.' }, { status: 403 });
+}
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -158,6 +223,8 @@ export async function HEAD(
     }
 
     const safeFilename = path.basename(filename);
+    const authErr = await authorizeMediaRequest(req, safeFilename);
+    if (authErr) return authErr;
     const media = await resolveMediaFile(safeFilename);
 
     if (!media) {
@@ -192,6 +259,8 @@ export async function GET(
     }
 
     const safeFilename = path.basename(filename);
+    const authErr = await authorizeMediaRequest(req, safeFilename);
+    if (authErr) return authErr;
     const media = await resolveMediaFile(safeFilename);
 
     if (!media) {

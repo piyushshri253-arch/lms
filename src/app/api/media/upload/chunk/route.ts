@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, validateTenantOwnership, isAdminRole, AuthSessionUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { ensureVideoUploadDir } from '@/lib/mediaStorage';
 import fs from 'fs';
@@ -11,9 +11,54 @@ export const maxDuration = 60;
 export const runtime = 'nodejs';
 
 const DANGEROUS_EXTENSIONS = ['.exe', '.bat', '.cmd', '.sh', '.vbs', '.msi', '.dll', '.com', '.scr', '.pif'];
+const ALLOWED_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.m4v', '.mkv', '.avi', '.ogg'];
+const AUTHORIZED_UPLOAD_ROLES = ['INSTRUCTOR', 'SUPER_ADMIN', 'ADMIN', 'LMS_ADMIN', 'SALES_ADMIN'];
+
+const MAX_TOTAL_CHUNKS = 500;
+const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
+const MAX_TOTAL_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB per video upload
+const OWNER_SETTING_PREFIX = 'upload_chunk_owner_';
+
+interface UploadOwnerMeta {
+  userId: string;
+  organizationId: string | null;
+  totalChunks: number;
+  fileName: string;
+  createdAt: string;
+}
+
+function canManageCourse(user: AuthSessionUser, course: { instructorId: string; organizationId: string | null }): boolean {
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (!validateTenantOwnership(course.organizationId, user)) return false;
+  if (isAdminRole(user.role)) return true;
+  if (user.role === 'INSTRUCTOR') {
+    return course.instructorId === user.id;
+  }
+  return false;
+}
+
+async function getUploadOwner(uploadId: string): Promise<UploadOwnerMeta | null> {
+  const row = await prisma.platformSetting.findUnique({
+    where: { key: `${OWNER_SETTING_PREFIX}${uploadId}` }
+  });
+  if (!row?.value) return null;
+  try {
+    return JSON.parse(row.value) as UploadOwnerMeta;
+  } catch {
+    return null;
+  }
+}
 
 export async function GET(req: NextRequest) {
   try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
+    if (!AUTHORIZED_UPLOAD_ROLES.includes(user.role)) {
+      return NextResponse.json({ error: 'Forbidden: Instructor or Administrator privileges required.' }, { status: 403 });
+    }
+
     const { searchParams } = new URL(req.url);
     const uploadId = (searchParams.get('uploadId') || '').replace(/[^a-zA-Z0-9_\-]/g, '');
 
@@ -21,13 +66,25 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'uploadId is required' }, { status: 400 });
     }
 
+    const owner = await getUploadOwner(uploadId);
     const chunks = await prisma.videoUploadChunk.findMany({
       where: { uploadId },
       select: { chunkIndex: true, totalChunks: true, sizeBytes: true, fileName: true },
       orderBy: { chunkIndex: 'asc' }
     });
 
-    const totalChunks = chunks[0]?.totalChunks || 0;
+    if (owner) {
+      const isOwner = owner.userId === user.id;
+      const isSuperAdmin = user.role === 'SUPER_ADMIN';
+      const isTenantAdmin = isAdminRole(user.role) && validateTenantOwnership(owner.organizationId, user);
+      if (!isOwner && !isSuperAdmin && !isTenantAdmin) {
+        return NextResponse.json({ error: 'Forbidden: You do not own this upload.' }, { status: 403 });
+      }
+    } else if (chunks.length > 0 && user.role !== 'SUPER_ADMIN') {
+      return NextResponse.json({ error: 'Forbidden: Upload ownership could not be verified.' }, { status: 403 });
+    }
+
+    const totalChunks = chunks[0]?.totalChunks || owner?.totalChunks || 0;
     const uploadedIndices = chunks.map((c) => c.chunkIndex);
 
     return NextResponse.json({
@@ -45,43 +102,24 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    let user: any = null;
-    try {
-      user = await getCurrentUser();
-    } catch {}
-
-    // Resilient fallback for course authoring in local/dev/admin contexts
+    const user = await getCurrentUser();
     if (!user) {
-      const dbUser = await prisma.user
-        .findFirst({
-          where: { role: { in: ['INSTRUCTOR', 'ADMIN', 'SUPER_ADMIN', 'LMS_ADMIN', 'SALES_ADMIN'] } }
-        })
-        .catch(() => null);
-
-      if (dbUser) {
-        user = {
-          id: dbUser.id,
-          name: dbUser.name,
-          email: dbUser.email,
-          role: dbUser.role as any,
-          platform: 'LMS'
-        };
-      } else {
-        user = {
-          id: 'system-course-author',
-          name: 'Course Instructor',
-          email: 'instructor@morenateach.com',
-          role: 'INSTRUCTOR',
-          platform: 'LMS'
-        };
-      }
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
+    if (!AUTHORIZED_UPLOAD_ROLES.includes(user.role)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Instructors or Administrators can upload course media.' },
+        { status: 403 }
+      );
     }
 
     const formData = await req.formData();
     const chunkFile = formData.get('chunk') as File | null;
-    const uploadId = (formData.get('uploadId') as string || '').replace(/[^a-zA-Z0-9_\-]/g, '');
-    const chunkIndex = parseInt((formData.get('chunkIndex') as string) || '0', 10);
-    const totalChunks = parseInt((formData.get('totalChunks') as string) || '1', 10);
+    const uploadId = ((formData.get('uploadId') as string) || '').replace(/[^a-zA-Z0-9_\-]/g, '');
+    const rawChunkIndex = formData.get('chunkIndex') as string | null;
+    const rawTotalChunks = formData.get('totalChunks') as string | null;
+    const chunkIndex = rawChunkIndex !== null ? Number(rawChunkIndex) : 0;
+    const totalChunks = rawTotalChunks !== null ? Number(rawTotalChunks) : 1;
     const originalFileName = ((formData.get('fileName') as string) || 'video.mp4').trim();
     const customTitle = formData.get('title') as string | null;
     const rawLessonId = formData.get('lessonId') as string | null;
@@ -93,22 +131,154 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Chunk data and uploadId are required.' }, { status: 400 });
     }
 
-    const ext = (path.extname(originalFileName) || '.mp4').toLowerCase();
-    if (DANGEROUS_EXTENSIONS.includes(ext)) {
+    // Validate chunkIndex and totalChunks strictly
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_TOTAL_CHUNKS) {
       return NextResponse.json(
-        { error: 'Executable files cannot be uploaded for security reasons.' },
+        { error: `totalChunks must be an integer between 1 and ${MAX_TOTAL_CHUNKS}.` },
+        { status: 400 }
+      );
+    }
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= totalChunks) {
+      return NextResponse.json(
+        { error: `chunkIndex must be an integer between 0 and ${totalChunks - 1}.` },
         { status: 400 }
       );
     }
 
-    // 1. Read chunk array buffer
+    const ext = (path.extname(originalFileName) || '.mp4').toLowerCase();
+    if (DANGEROUS_EXTENSIONS.includes(ext) || !ALLOWED_VIDEO_EXTENSIONS.includes(ext)) {
+      return NextResponse.json(
+        { error: 'Unsupported or disallowed file extension. Allowed video formats: mp4, webm, mov, m4v, mkv, avi, ogg.' },
+        { status: 400 }
+      );
+    }
+
+    // Verify course & lesson ownership BEFORE storing any chunk or attaching media
+    let validCourseId: string | null = null;
+    let validLessonId: string | null = null;
+
+    if (rawCourseId && !rawCourseId.startsWith('sec-') && !rawCourseId.startsWith('les-')) {
+      const existingCourse = await prisma.course.findUnique({
+        where: { id: rawCourseId },
+        select: { id: true, instructorId: true, organizationId: true }
+      });
+      if (!existingCourse) {
+        return NextResponse.json({ error: 'Target course not found.' }, { status: 404 });
+      }
+      if (!canManageCourse(user, existingCourse)) {
+        return NextResponse.json(
+          { error: 'Forbidden: You do not have permission to upload media for this course.' },
+          { status: 403 }
+        );
+      }
+      validCourseId = existingCourse.id;
+    }
+
+    if (rawLessonId && !rawLessonId.startsWith('les-') && !rawLessonId.startsWith('sub-')) {
+      const existingLesson = await prisma.lesson.findUnique({
+        where: { id: rawLessonId },
+        include: {
+          section: {
+            include: {
+              course: {
+                select: { id: true, instructorId: true, organizationId: true }
+              }
+            }
+          }
+        }
+      });
+
+      if (!existingLesson || !existingLesson.section?.course) {
+        return NextResponse.json({ error: 'Target lesson not found.' }, { status: 404 });
+      }
+      if (validCourseId && existingLesson.section.course.id !== validCourseId) {
+        return NextResponse.json({ error: 'Lesson does not belong to the specified course.' }, { status: 400 });
+      }
+      if (!canManageCourse(user, existingLesson.section.course)) {
+        return NextResponse.json(
+          { error: 'Forbidden: You do not have permission to attach video to this lesson.' },
+          { status: 403 }
+        );
+      }
+      validLessonId = existingLesson.id;
+      validCourseId = validCourseId || existingLesson.section.course.id;
+    }
+
+    // Bind uploadId to initiating user and organization
+    const existingOwner = await getUploadOwner(uploadId);
+    if (existingOwner) {
+      if (existingOwner.userId !== user.id && user.role !== 'SUPER_ADMIN') {
+        return NextResponse.json(
+          { error: 'Forbidden: This uploadId belongs to another user.' },
+          { status: 403 }
+        );
+      }
+      if (!validateTenantOwnership(existingOwner.organizationId, user)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Cross-tenant upload access is not permitted.' },
+          { status: 403 }
+        );
+      }
+      if (existingOwner.totalChunks !== totalChunks) {
+        return NextResponse.json(
+          { error: 'totalChunks does not match the initial upload session.' },
+          { status: 400 }
+        );
+      }
+    } else {
+      const orphanChunkCount = await prisma.videoUploadChunk.count({ where: { uploadId } });
+      if (orphanChunkCount > 0 && user.role !== 'SUPER_ADMIN') {
+        return NextResponse.json(
+          { error: 'Forbidden: Cannot append chunks to an existing unowned uploadId.' },
+          { status: 403 }
+        );
+      }
+      const ownerPayload: UploadOwnerMeta = {
+        userId: user.id,
+        organizationId: user.organizationId || null,
+        totalChunks,
+        fileName: originalFileName,
+        createdAt: new Date().toISOString()
+      };
+      await prisma.platformSetting.upsert({
+        where: { key: `${OWNER_SETTING_PREFIX}${uploadId}` },
+        update: { value: JSON.stringify(ownerPayload) },
+        create: { key: `${OWNER_SETTING_PREFIX}${uploadId}`, value: JSON.stringify(ownerPayload) }
+      });
+    }
+
+    // 1. Read & validate chunk size
     const chunkArrayBuffer = await chunkFile.arrayBuffer();
     const chunkBuffer = Buffer.from(chunkArrayBuffer);
+    if (chunkBuffer.length === 0) {
+      return NextResponse.json({ error: 'Chunk file cannot be empty.' }, { status: 400 });
+    }
+    if (chunkBuffer.length > MAX_CHUNK_BYTES) {
+      return NextResponse.json(
+        { error: `Chunk exceeds maximum allowed size of ${MAX_CHUNK_BYTES / (1024 * 1024)} MB.` },
+        { status: 413 }
+      );
+    }
+
+    // Enforce cumulative upload quota
+    const existingSizeAgg = await prisma.videoUploadChunk.aggregate({
+      where: {
+        uploadId,
+        chunkIndex: { not: chunkIndex }
+      },
+      _sum: { sizeBytes: true }
+    });
+    const cumulativeBytes = (existingSizeAgg._sum.sizeBytes || 0) + chunkBuffer.length;
+    if (cumulativeBytes > MAX_TOTAL_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: `Total upload exceeds maximum quota of ${MAX_TOTAL_UPLOAD_BYTES / (1024 * 1024)} MB.` },
+        { status: 413 }
+      );
+    }
+
     const chunkBase64 = chunkBuffer.toString('base64');
 
     // 2. Persist chunk in central database (Supabase PostgreSQL)
-    // This solves the multi-instance serverless problem on Vercel:
-    // Every Vercel container connects to the same database!
     await prisma.videoUploadChunk.upsert({
       where: {
         uploadId_chunkIndex: {
@@ -148,7 +318,6 @@ export async function POST(req: NextRequest) {
       where: { uploadId }
     });
 
-    // If not all chunks have arrived yet, acknowledge progress immediately
     if (uploadedChunksCount < totalChunks) {
       return NextResponse.json({
         success: true,
@@ -166,7 +335,6 @@ export async function POST(req: NextRequest) {
       select: { chunkIndex: true, data: true, sizeBytes: true }
     });
 
-    // Verify all consecutive chunks exist (0 to totalChunks - 1)
     const presentIndices = new Set(allChunks.map((c) => c.chunkIndex));
     const missingIndices: number[] = [];
     for (let i = 0; i < totalChunks; i++) {
@@ -187,9 +355,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Combine all chunks into final Buffer
     const bufferParts = allChunks.map((c) => Buffer.from(c.data, 'base64'));
     const finalBuffer = Buffer.concat(bufferParts);
+
+    if (finalBuffer.length > MAX_TOTAL_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: `Assembled upload exceeds maximum quota of ${MAX_TOTAL_UPLOAD_BYTES / (1024 * 1024)} MB.` },
+        { status: 413 }
+      );
+    }
 
     const rawBaseName = path.parse(originalFileName).name;
     const cleanBase =
@@ -200,7 +374,6 @@ export async function POST(req: NextRequest) {
     const safeFilename = `${Date.now()}_${cleanBase}${ext}`;
     const publicVideoUrl = `/uploads/videos/${safeFilename}`;
 
-    // Tag all chunk records with the final safeFilename for persistent streaming lookup
     await prisma.videoUploadChunk
       .updateMany({
         where: { uploadId },
@@ -208,63 +381,38 @@ export async function POST(req: NextRequest) {
       })
       .catch(() => {});
 
-    // Write final video to local storage
     try {
       const uploadDir = ensureVideoUploadDir();
       const filePath = path.join(uploadDir, safeFilename);
       await fs.promises.writeFile(filePath, finalBuffer);
     } catch {}
 
-    // Also write to os.tmpdir() for instant streaming from current serverless container
     try {
       const tmpPath = path.join(os.tmpdir(), safeFilename);
       await fs.promises.writeFile(tmpPath, finalBuffer);
     } catch {}
 
-    // Clean up temporary disk chunk directory
     try {
       const tempBaseDir = path.join(os.tmpdir(), 'morena_video_chunks');
       const uploadChunkDir = path.join(tempBaseDir, uploadId);
       await fs.promises.rm(uploadChunkDir, { recursive: true, force: true }).catch(() => {});
     } catch {}
 
-    // Only store inline base64 if <= 10MB to keep MediaAsset queries fast
-    // Chunks are already securely preserved in VideoUploadChunk for streaming
     const base64Data = finalBuffer.length <= 10 * 1024 * 1024 ? finalBuffer.toString('base64') : null;
     const assetName = customTitle || originalFileName.replace(ext, '');
 
-    let validCourseId: string | null = null;
-    let validLessonId: string | null = null;
-
-    if (rawCourseId && !rawCourseId.startsWith('sec-') && !rawCourseId.startsWith('les-')) {
-      const existingCourse = await prisma.course
-        .findUnique({ where: { id: rawCourseId }, select: { id: true } })
-        .catch(() => null);
-      if (existingCourse) validCourseId = existingCourse.id;
-    }
-
-    if (rawLessonId && !rawLessonId.startsWith('les-') && !rawLessonId.startsWith('sub-')) {
-      const existingLesson = await prisma.lesson
-        .findUnique({
-          where: { id: rawLessonId },
-          include: { section: { include: { course: true } } }
+    if (validLessonId) {
+      await prisma.lesson
+        .update({
+          where: { id: validLessonId },
+          data: {
+            videoUrl: publicVideoUrl,
+            type: 'VIDEO',
+            duration: durationText,
+            durationSeconds: durationSeconds
+          }
         })
-        .catch(() => null);
-
-      if (existingLesson) {
-        validLessonId = existingLesson.id;
-        await prisma.lesson
-          .update({
-            where: { id: existingLesson.id },
-            data: {
-              videoUrl: publicVideoUrl,
-              type: 'VIDEO',
-              duration: durationText,
-              durationSeconds: durationSeconds
-            }
-          })
-          .catch(() => {});
-      }
+        .catch(() => {});
     }
 
     let mediaAsset: any = null;

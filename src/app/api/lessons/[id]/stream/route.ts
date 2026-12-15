@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser, getReviewerCurrentUser } from '@/lib/auth';
+import { getCurrentUser, getReviewerCurrentUser, isAdminRole, validateTenantOwnership } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import {
   getCourseSecurityPolicy,
@@ -39,6 +39,7 @@ export async function GET(
                 price: true,
                 status: true,
                 instructorId: true,
+                organizationId: true,
                 accessType: true,
                 accessDays: true
               }
@@ -127,25 +128,28 @@ export async function GET(
       }
     }
 
-    const isPreviewRequest =
-      req.nextUrl.searchParams.get('preview') === 'true' ||
-      req.nextUrl.searchParams.get('review') === 'true' ||
-      req.nextUrl.searchParams.get('mode') === 'auditor' ||
-      req.headers.get('referer')?.includes('/preview') ||
-      req.headers.get('referer')?.includes('/builder') ||
-      req.headers.get('referer')?.includes('/reviewer') ||
-      req.headers.get('referer')?.includes('/auditor');
+    // Determine preview & governance rights strictly server-side from authenticated identity
+    const isAuthorizedAdmin = Boolean(
+      user &&
+        isAdminRole(user.role) &&
+        (user.role === 'SUPER_ADMIN' || validateTenantOwnership((course as any).organizationId, user))
+    );
+    const isAuthorizedReviewer = Boolean(
+      user && (user.role === 'REVIEWER' || user.role === 'AUDITOR')
+    );
+    const isCourseOwner = Boolean(user && user.id === course.instructorId);
+    const isAuthorizedPreviewer = isAuthorizedAdmin || isAuthorizedReviewer || isCourseOwner;
 
-    // 2. Check if free preview lesson OR auditor / reviewer preview inspection
-    if (lesson.isFree || isPreviewRequest) {
-      const guestId = user?.id || 'auditor-preview';
-      const guestName = user?.name || (isPreviewRequest ? 'Course Auditor' : 'Preview Visitor');
-      const guestEmail = user?.email || (isPreviewRequest ? 'auditor@morena.lms' : 'preview@morena.lms');
+    // 2. Free preview lessons (only on published courses) OR server-verified authorized previewers
+    if ((lesson.isFree && course.status === 'PUBLISHED') || isAuthorizedPreviewer) {
+      const actorId = user?.id || 'free-preview-visitor';
+      const actorName = user?.name || 'Preview Visitor';
+      const actorEmail = user?.email || 'preview@morena.lms';
 
       const signedVideoToken = createSignedMediaToken({
-        userId: guestId,
-        userEmail: guestEmail,
-        userName: guestName,
+        userId: actorId,
+        userEmail: actorEmail,
+        userName: actorName,
         courseId: course.id,
         lessonId: lesson.id,
         resourceType: 'VIDEO',
@@ -154,9 +158,9 @@ export async function GET(
       });
 
       const signedPdfToken = createSignedMediaToken({
-        userId: guestId,
-        userEmail: guestEmail,
-        userName: guestName,
+        userId: actorId,
+        userEmail: actorEmail,
+        userName: actorName,
         courseId: course.id,
         lessonId: lesson.id,
         resourceType: 'PDF',
@@ -165,12 +169,11 @@ export async function GET(
       });
 
       const cleanVideoUrl = lesson.videoUrl || null;
-      const isLocalUpload = cleanVideoUrl?.startsWith('/uploads/');
       return NextResponse.json({
         allowed: true,
         isFree: Boolean(lesson.isFree),
-        isPreview: isPreviewRequest,
-        videoUrl: (policy.signedUrlEnabled && !(isPreviewRequest && isLocalUpload))
+        isPreview: isAuthorizedPreviewer,
+        videoUrl: policy.signedUrlEnabled
           ? buildStudentSignedMediaUrl(
               cleanVideoUrl,
               signedVideoToken.token,
@@ -202,7 +205,7 @@ export async function GET(
         securityPolicy: policy,
         watermark: {
           enabled: policy.dynamicWatermarkEnabled,
-          text: `${guestName} • ${guestEmail} • ${isPreviewRequest ? 'Quality Audit' : 'Preview'}`
+          text: `${actorName} • ${actorEmail} • ${isAuthorizedPreviewer ? 'Quality Audit' : 'Preview'}`
         }
       });
     }
@@ -219,17 +222,7 @@ export async function GET(
       );
     }
 
-    const isPrivileged =
-      user.role === 'SUPER_ADMIN' ||
-      user.role === 'ADMIN' ||
-      user.role === 'LMS_ADMIN' ||
-      user.role === 'REVIEWER' ||
-      user.role === 'AUDITOR' ||
-      user.role === 'INSTRUCTOR' ||
-      user.id === course.instructorId ||
-      course.status === 'IN_REVIEW' ||
-      course.status === 'DRAFT' ||
-      isPreviewRequest;
+    const isPrivileged = isAuthorizedPreviewer;
 
     if (!isPrivileged) {
       // Check Student Active Enrollment or Entitlement
