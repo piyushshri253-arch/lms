@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+import path from 'path';
 import { getCurrentUser, getReviewerCurrentUser, isAdminRole, validateTenantOwnership } from '@/lib/auth';
+
+function extractMediaBasename(rawUrl?: string | null): string | undefined {
+  if (!rawUrl) return undefined;
+  const clean = rawUrl.split('?')[0].split('#')[0].trim();
+  if (!clean || clean.startsWith('data:') || clean.startsWith('blob:')) return undefined;
+  const base = path.basename(clean);
+  return base || undefined;
+}
 import { prisma } from '@/lib/prisma';
 import {
   getCourseSecurityPolicy,
@@ -69,6 +78,7 @@ export async function GET(
           courseId: course.id,
           lessonId: lesson.id,
           resourceType: 'VIDEO',
+          fileName: extractMediaBasename(lesson.videoUrl),
           allowDownload: false,
           ttlMinutes: policy.signedUrlExpiryMinutes
         });
@@ -80,6 +90,7 @@ export async function GET(
           courseId: course.id,
           lessonId: lesson.id,
           resourceType: 'PDF',
+          fileName: extractMediaBasename((lesson as any).pdfUrl),
           allowDownload: false,
           ttlMinutes: policy.signedUrlExpiryMinutes
         });
@@ -160,6 +171,7 @@ export async function GET(
         courseId: course.id,
         lessonId: lesson.id,
         resourceType: 'VIDEO',
+        fileName: extractMediaBasename(lesson.videoUrl),
         allowDownload: policy.allowVideoDownload && Boolean((lesson as any).allowDownload),
         ttlMinutes: policy.signedUrlExpiryMinutes
       });
@@ -171,6 +183,7 @@ export async function GET(
         courseId: course.id,
         lessonId: lesson.id,
         resourceType: 'PDF',
+        fileName: extractMediaBasename((lesson as any).pdfUrl),
         allowDownload: policy.allowPdfDownload && Boolean((lesson as any).allowDownload),
         ttlMinutes: policy.signedUrlExpiryMinutes
       });
@@ -298,6 +311,7 @@ export async function GET(
       courseId: course.id,
       lessonId: lesson.id,
       resourceType: 'VIDEO',
+      fileName: extractMediaBasename(lesson.videoUrl),
       allowDownload: allowVideoDl,
       ttlMinutes: policy.signedUrlExpiryMinutes
     });
@@ -309,6 +323,7 @@ export async function GET(
       courseId: course.id,
       lessonId: lesson.id,
       resourceType: 'PDF',
+      fileName: extractMediaBasename((lesson as any).pdfUrl),
       allowDownload: allowPdfDl,
       ttlMinutes: policy.signedUrlExpiryMinutes
     });

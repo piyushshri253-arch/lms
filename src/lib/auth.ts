@@ -158,7 +158,7 @@ export async function getSalesCurrentUser(): Promise<AuthSessionUser | null> {
       return null;
     }
 
-    if (session.sessionVersion && dbUser.sessionVersion !== session.sessionVersion) {
+    if (typeof session.sessionVersion !== 'number' || dbUser.sessionVersion !== session.sessionVersion) {
       return null;
     }
 
@@ -326,7 +326,7 @@ export async function getLmsCurrentUser(): Promise<AuthSessionUser | null> {
       return null;
     }
 
-    if (session.sessionVersion && dbUser.sessionVersion !== session.sessionVersion) {
+    if (typeof session.sessionVersion !== 'number' || dbUser.sessionVersion !== session.sessionVersion) {
       return null;
     }
 
@@ -444,7 +444,7 @@ export async function getReviewerCurrentUser(): Promise<AuthSessionUser | null> 
       return null;
     }
 
-    if (session.sessionVersion && dbUser.sessionVersion !== session.sessionVersion) {
+    if (typeof session.sessionVersion !== 'number' || dbUser.sessionVersion !== session.sessionVersion) {
       return null;
     }
 

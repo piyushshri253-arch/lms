@@ -116,6 +116,7 @@ export interface SignedMediaTokenPayload {
   lessonId: string;
   resourceType?: 'VIDEO' | 'PDF' | 'DOWNLOAD';
   mediaType?: 'VIDEO' | 'PDF' | 'DOWNLOAD';
+  fileName?: string;
   allowDownload: boolean;
   ttlMinutes?: number;
   exp?: number;
@@ -166,7 +167,8 @@ export function verifySignedMediaToken(
   expectedUserId?: string,
   expectedLessonId?: string,
   expectedCourseId?: string,
-  expectedMediaType?: 'VIDEO' | 'PDF' | 'DOWNLOAD'
+  expectedMediaType?: 'VIDEO' | 'PDF' | 'DOWNLOAD',
+  expectedFileName?: string
 ): { valid: boolean; payload?: SignedMediaTokenPayload; error?: string } {
   try {
     if (!token || !token.includes('.')) {
@@ -237,6 +239,13 @@ export function verifySignedMediaToken(
       return {
         valid: false,
         error: 'Access Denied: Token lesson mismatch.'
+      };
+    }
+
+    if (expectedFileName && payload.fileName && payload.fileName !== expectedFileName) {
+      return {
+        valid: false,
+        error: 'Access Denied: Signed token is bound to a different media file.'
       };
     }
 

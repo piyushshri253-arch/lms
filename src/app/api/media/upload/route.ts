@@ -89,6 +89,13 @@ export async function POST(req: NextRequest) {
 
     // Check if multipart form data (direct file upload from PC / Mobile Phone)
     if (contentType.includes('multipart/form-data')) {
+      const rawContentLength = Number(req.headers.get('content-length') || 0);
+      if (rawContentLength > MAX_VIDEO_SIZE_BYTES + 2 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: 'Request payload exceeds maximum 500MB upload limit.' },
+          { status: 413 }
+        );
+      }
       const formData = await req.formData();
       const file = formData.get('file') as File | null;
       const rawLessonId = formData.get('lessonId') as string | null;

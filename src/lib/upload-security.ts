@@ -33,12 +33,21 @@ export const DISALLOWED_UPLOAD_EXTENSIONS = new Set([
   '.svg'
 ]);
 
+export function isStrictTenantMatch(
+  targetOrgId: string | null | undefined,
+  user: AuthSessionUser
+): boolean {
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (!targetOrgId) return true;
+  return Boolean(user.organizationId && user.organizationId === targetOrgId);
+}
+
 export function canManageCourse(
   user: AuthSessionUser,
   course: { instructorId: string; organizationId: string | null }
 ): boolean {
   if (user.role === 'SUPER_ADMIN') return true;
-  if (!validateTenantOwnership(course.organizationId, user)) return false;
+  if (!isStrictTenantMatch(course.organizationId, user)) return false;
   if (isAdminRole(user.role)) return true;
   if (user.role === 'INSTRUCTOR') {
     return course.instructorId === user.id;
@@ -150,7 +159,18 @@ export function validateUploadedFileContent(
   mimeType?: string
 ): { valid: boolean; error?: string } {
   const normalizedExt = ext.toLowerCase();
-  if (DISALLOWED_UPLOAD_EXTENSIONS.has(normalizedExt) || mimeType === 'image/svg+xml') {
+  const normalizedMime = (mimeType || '').toLowerCase().split(';')[0].trim();
+  const disallowedMimes = new Set([
+    'image/svg+xml',
+    'text/html',
+    'application/xhtml+xml',
+    'application/javascript',
+    'text/javascript',
+    'application/x-msdownload',
+    'application/x-sh',
+    'application/x-csh'
+  ]);
+  if (DISALLOWED_UPLOAD_EXTENSIONS.has(normalizedExt) || (normalizedMime && disallowedMimes.has(normalizedMime))) {
     return { valid: false, error: 'Disallowed or unsafe file type (executables, HTML, and SVG are blocked).' };
   }
   if (buf.length === 0) {
@@ -166,13 +186,13 @@ export function validateUploadedFileContent(
     return { valid: false, error: 'Executable file content is not allowed.' };
   }
 
-  // Block disguised SVG / HTML scripts in non-text uploads
+  // Block disguised SVG / HTML scripts
   const headText = buf.subarray(0, Math.min(buf.length, 512)).toString('utf8').toLowerCase();
   if (headText.includes('<svg') || headText.includes('<script') || headText.includes('<!doctype html')) {
     return { valid: false, error: 'Active HTML/SVG markup content is not permitted.' };
   }
 
-  // Strict magic-byte checks for common media & document types
+  // Validate every accepted extension by magic bytes / structure
   if (['.mp4', '.mov', '.m4v', '.3gp', '.m4a'].includes(normalizedExt)) {
     const hasFtyp = buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp';
     const hasMoov = buf.length >= 8 && ['moov', 'mdat', 'wide', 'free'].includes(buf.subarray(4, 8).toString('ascii'));
@@ -195,6 +215,30 @@ export function validateUploadedFileContent(
     if (buf.subarray(0, 3).toString('ascii') !== 'FLV') {
       return { valid: false, error: 'File content does not match FLV signature.' };
     }
+  } else if (normalizedExt === '.wmv') {
+    if (!startsWithBytes(buf, [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])) {
+      return { valid: false, error: 'File content does not match WMV/ASF signature.' };
+    }
+  } else if (normalizedExt === '.ts') {
+    if (buf[0] !== 0x47) {
+      return { valid: false, error: 'File content does not match MPEG-TS sync byte.' };
+    }
+  } else if (normalizedExt === '.mp3') {
+    const isId3 = buf.subarray(0, 3).toString('ascii') === 'ID3';
+    const isMpegSync = buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+    if (!isId3 && !isMpegSync) {
+      return { valid: false, error: 'File content does not match MP3 signature.' };
+    }
+  } else if (normalizedExt === '.wav') {
+    if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WAVE') {
+      return { valid: false, error: 'File content does not match WAV signature.' };
+    }
+  } else if (normalizedExt === '.aac') {
+    const isAdts = buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0;
+    const isAdif = buf.subarray(0, 4).toString('ascii') === 'ADIF';
+    if (!isAdts && !isAdif) {
+      return { valid: false, error: 'File content does not match AAC signature.' };
+    }
   } else if (normalizedExt === '.pdf') {
     if (buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
       return { valid: false, error: 'File content does not match PDF signature.' };
@@ -216,10 +260,55 @@ export function validateUploadedFileContent(
     if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WEBP') {
       return { valid: false, error: 'File content does not match WebP signature.' };
     }
-  } else if (['.zip', '.docx', '.pptx', '.xlsx', '.xlsm', '.odt', '.ods', '.odp'].includes(normalizedExt)) {
+  } else if (normalizedExt === '.bmp') {
+    if (buf.subarray(0, 2).toString('ascii') !== 'BM') {
+      return { valid: false, error: 'File content does not match BMP signature.' };
+    }
+  } else if (normalizedExt === '.ico') {
+    if (!startsWithBytes(buf, [0x00, 0x00, 0x01, 0x00])) {
+      return { valid: false, error: 'File content does not match ICO signature.' };
+    }
+  } else if (['.zip', '.docx', '.pptx', '.ppsx', '.xlsx', '.xlsm', '.dotx', '.odt', '.ott', '.ods', '.odp'].includes(normalizedExt)) {
     if (!startsWithBytes(buf, [0x50, 0x4b])) {
       return { valid: false, error: `File content does not match ${normalizedExt} archive signature.` };
     }
+  } else if (['.doc', '.dot', '.ppt', '.pps', '.xls', '.wps'].includes(normalizedExt)) {
+    if (!startsWithBytes(buf, [0xd0, 0xcf, 0x11, 0xe0])) {
+      return { valid: false, error: `File content does not match ${normalizedExt} OLE signature.` };
+    }
+  } else if (normalizedExt === '.rar') {
+    if (!startsWithBytes(buf, [0x52, 0x61, 0x72, 0x21])) {
+      return { valid: false, error: 'File content does not match RAR signature.' };
+    }
+  } else if (normalizedExt === '.7z') {
+    if (!startsWithBytes(buf, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])) {
+      return { valid: false, error: 'File content does not match 7z signature.' };
+    }
+  } else if (normalizedExt === '.gz') {
+    if (!startsWithBytes(buf, [0x1f, 0x8b])) {
+      return { valid: false, error: 'File content does not match GZIP signature.' };
+    }
+  } else if (normalizedExt === '.tar') {
+    const hasUstar = buf.length >= 262 && buf.subarray(257, 262).toString('ascii') === 'ustar';
+    if (!hasUstar) {
+      return { valid: false, error: 'File content does not match TAR signature.' };
+    }
+  } else if (normalizedExt === '.rtf') {
+    if (buf.subarray(0, 5).toString('ascii') !== '{\\rtf') {
+      return { valid: false, error: 'File content does not match RTF signature.' };
+    }
+  } else if (normalizedExt === '.json') {
+    try {
+      JSON.parse(buf.toString('utf8'));
+    } catch {
+      return { valid: false, error: 'Invalid JSON file content.' };
+    }
+  } else if (['.txt', '.md', '.csv', '.tsv', '.m3u8'].includes(normalizedExt)) {
+    if (buf.includes(0x00)) {
+      return { valid: false, error: `Binary null bytes are not allowed in ${normalizedExt} text files.` };
+    }
+  } else {
+    return { valid: false, error: `Unsupported or unvalidated file extension: ${normalizedExt || '(none)'}.` };
   }
 
   return { valid: true };

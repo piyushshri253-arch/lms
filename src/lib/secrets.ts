@@ -48,25 +48,45 @@ export function getMediaSigningSecret(): string {
       `FATAL: MEDIA_SIGNING_SECRET must be at least ${MIN_SECRET_BYTES} bytes in production.`
     );
   }
+  const jwtSecret = process.env.JWT_SECRET?.trim();
+  if (isProductionRuntime() && jwtSecret && secret === jwtSecret) {
+    throw new Error(
+      'FATAL: MEDIA_SIGNING_SECRET must be distinct from JWT_SECRET in production.'
+    );
+  }
   return secret;
 }
 
 /**
- * Returns the secret used to derive the AES-256-GCM key for stored credential encryption.
- * Fails closed in production if neither ENCRYPTION_SECRET nor JWT_SECRET is configured.
+ * Returns an independent secret used to derive the AES-256-GCM key for stored credential encryption.
+ * Fails closed in production if ENCRYPTION_SECRET is missing, < 32 bytes, or duplicates JWT_SECRET / MEDIA_SIGNING_SECRET.
  */
 export function getEncryptionSecret(overrideSecret?: string): string {
   const secret =
     overrideSecret?.trim() ||
-    process.env.ENCRYPTION_SECRET?.trim() ||
-    process.env.JWT_SECRET?.trim();
+    process.env.ENCRYPTION_SECRET?.trim();
   if (!secret) {
     if (isProductionRuntime()) {
       throw new Error(
-        'FATAL: ENCRYPTION_SECRET or JWT_SECRET environment variable is required in production.'
+        'FATAL: ENCRYPTION_SECRET environment variable is required in production.'
       );
     }
     return 'dev-only-insecure-encryption-secret-do-not-use-in-prod';
+  }
+  if (!overrideSecret && isProductionRuntime()) {
+    if (textEncoder.encode(secret).length < MIN_SECRET_BYTES) {
+      throw new Error(
+        `FATAL: ENCRYPTION_SECRET must be at least ${MIN_SECRET_BYTES} bytes in production.`
+      );
+    }
+    const jwtSecret = process.env.JWT_SECRET?.trim();
+    const mediaSecret =
+      process.env.MEDIA_SIGNING_SECRET?.trim() || process.env.CONTENT_SIGNING_SECRET?.trim();
+    if ((jwtSecret && secret === jwtSecret) || (mediaSecret && secret === mediaSecret)) {
+      throw new Error(
+        'FATAL: ENCRYPTION_SECRET must be distinct from JWT_SECRET and MEDIA_SIGNING_SECRET in production.'
+      );
+    }
   }
   return secret;
 }

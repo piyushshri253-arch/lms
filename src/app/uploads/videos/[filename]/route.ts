@@ -20,20 +20,27 @@ function inferExpectedMediaType(ext: string, queryType?: string | null): 'VIDEO'
   return 'DOWNLOAD';
 }
 
+function isStrictTenantMatch(courseOrgId: string | null | undefined, user: any): boolean {
+  if (!user) return false;
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (!courseOrgId) return true;
+  return Boolean(user.organizationId && user.organizationId === courseOrgId);
+}
+
 function isUserAuthorizedForCourse(
   user: any,
   course: { id: string; instructorId: string; organizationId: string | null; reviewedById?: string | null; status: string }
 ): boolean {
   if (!user) return false;
   if (user.role === 'SUPER_ADMIN') return true;
+  if (!isStrictTenantMatch(course.organizationId, user)) return false;
   if (isAdminRole(user.role)) {
-    return validateTenantOwnership(course.organizationId, user);
+    return true;
   }
   if (user.role === 'INSTRUCTOR') {
     return course.instructorId === user.id;
   }
   if (user.role === 'REVIEWER' || user.role === 'AUDITOR') {
-    if (!validateTenantOwnership(course.organizationId, user)) return false;
     return (
       !course.reviewedById ||
       course.reviewedById === user.id ||
@@ -47,16 +54,15 @@ function isUserAuthorizedForCourse(
 async function authorizeMediaRequest(
   req: NextRequest,
   safeFilename: string
-): Promise<{ error: NextResponse | null; isProtected: boolean }> {
+): Promise<{ error: NextResponse | null; isProtected: boolean; allowDownload?: boolean }> {
   const ext = path.extname(safeFilename).toLowerCase();
   const stToken = req.nextUrl.searchParams.get('st_token');
-  const dlParam = req.nextUrl.searchParams.get('dl');
-  const typeParam = req.nextUrl.searchParams.get('type');
+  const dlParam = req.nextUrl.searchParams.get('dl') || req.nextUrl.searchParams.get('download');
   const user = (await getReviewerCurrentUser()) || (await getCurrentUser());
 
   // 1. Signed media token validation (when st_token is supplied)
   if (stToken) {
-    const verification = verifySignedMediaToken(stToken);
+    const verification = verifySignedMediaToken(stToken, undefined, undefined, undefined, undefined, safeFilename);
     if (!verification.valid || !verification.payload) {
       return {
         error: NextResponse.json(
@@ -69,10 +75,9 @@ async function authorizeMediaRequest(
 
     const payload = verification.payload;
     const tokenMediaType = payload.mediaType || payload.resourceType;
-    const inferredType = inferExpectedMediaType(ext, typeParam);
-    if (tokenMediaType && tokenMediaType !== inferredType && !(tokenMediaType === 'DOWNLOAD' && ext === '.pdf')) {
+    if (!tokenMediaType) {
       return {
-        error: NextResponse.json({ error: 'Token media type mismatch.' }, { status: 403 }),
+        error: NextResponse.json({ error: 'Signed media token is missing media type.' }, { status: 403 }),
         isProtected: true
       };
     }
@@ -123,26 +128,40 @@ async function authorizeMediaRequest(
       };
     }
 
-    const urls = [lesson.videoUrl, lesson.pdfUrl, lesson.fileUrl].filter(Boolean) as string[];
-    const matchesDirectField = urls.some((u) => u.includes(safeFilename));
-    const matchesResources = Boolean(lesson.resources && lesson.resources.includes(safeFilename));
-    if (!matchesDirectField && !matchesResources) {
+    // Enforce exact correspondence between token mediaType and lesson's corresponding media field
+    const matchesByType = (() => {
+      if (tokenMediaType === 'VIDEO') {
+        return Boolean(lesson.videoUrl && path.basename(lesson.videoUrl.split('?')[0]) === safeFilename);
+      }
+      if (tokenMediaType === 'PDF') {
+        if (lesson.pdfUrl && path.basename(lesson.pdfUrl.split('?')[0]) === safeFilename) return true;
+        return Boolean(lesson.resources && lesson.resources.includes(safeFilename) && ext === '.pdf');
+      }
+      if (tokenMediaType === 'DOWNLOAD') {
+        if (lesson.fileUrl && path.basename(lesson.fileUrl.split('?')[0]) === safeFilename) return true;
+        return Boolean(lesson.resources && lesson.resources.includes(safeFilename));
+      }
+      return false;
+    })();
+
+    if (!matchesByType) {
       const asset = await prisma.mediaAsset.findFirst({
         where: {
           lessonId: payload.lessonId,
-          url: { endsWith: safeFilename }
+          type: tokenMediaType === 'PDF' ? 'DOCUMENT' : tokenMediaType === 'VIDEO' ? 'VIDEO' : undefined,
+          url: `/uploads/videos/${safeFilename}`
         },
         select: { id: true }
       });
       if (!asset) {
         return {
-          error: NextResponse.json({ error: 'Token does not authorize this media file.' }, { status: 403 }),
+          error: NextResponse.json({ error: 'Token does not authorize this media file or type.' }, { status: 403 }),
           isProtected: true
         };
       }
     }
 
-    return { error: null, isProtected: true };
+    return { error: null, isProtected: true, allowDownload: Boolean(payload.allowDownload) };
   }
 
   // 2. Check whether file is linked to a protected lesson or media asset in DB
@@ -167,7 +186,9 @@ async function authorizeMediaRequest(
                 instructorId: true,
                 organizationId: true,
                 reviewedById: true,
-                status: true
+                status: true,
+                accessType: true,
+                accessDays: true
               }
             }
           }
@@ -176,7 +197,12 @@ async function authorizeMediaRequest(
       take: 10
     }),
     prisma.mediaAsset.findMany({
-      where: { url: { endsWith: safeFilename } },
+      where: {
+        OR: [
+          { url: `/uploads/videos/${safeFilename}` },
+          { url: { endsWith: `/${safeFilename}` } }
+        ]
+      },
       select: { id: true, uploadedBy: true, courseId: true, lessonId: true },
       take: 10
     })
@@ -184,7 +210,7 @@ async function authorizeMediaRequest(
 
   const isPublicImage = PUBLIC_IMAGE_EXTENSIONS.has(ext) && linkedLessons.length === 0 && linkedAssets.every((a) => !a.courseId && !a.lessonId);
   if (isPublicImage) {
-    return { error: null, isProtected: false };
+    return { error: null, isProtected: false, allowDownload: true };
   }
 
   if (!user) {
@@ -195,23 +221,23 @@ async function authorizeMediaRequest(
   }
 
   if (user.role === 'SUPER_ADMIN') {
-    return { error: null, isProtected: true };
+    return { error: null, isProtected: true, allowDownload: true };
   }
 
   // Check course-specific authorization across linked lessons
   for (const l of linkedLessons) {
     const course = l.section.course;
     if (l.isFree && course.status === 'PUBLISHED') {
-      return { error: null, isProtected: true };
+      return { error: null, isProtected: true, allowDownload: false };
     }
     if (isUserAuthorizedForCourse(user, course)) {
-      return { error: null, isProtected: true };
+      return { error: null, isProtected: true, allowDownload: true };
     }
     if (user.role === 'STUDENT') {
       const [enrollment, entitlement] = await Promise.all([
         prisma.enrollment.findUnique({
           where: { userId_courseId: { userId: user.id, courseId: course.id } },
-          select: { status: true }
+          select: { status: true, enrolledAt: true }
         }),
         prisma.entitlement.findUnique({
           where: { userId_courseId: { userId: user.id, courseId: course.id } },
@@ -219,10 +245,17 @@ async function authorizeMediaRequest(
         })
       ]);
       const now = new Date();
-      const hasEnrollment = Boolean(enrollment && enrollment.status === 'ACTIVE');
+      let hasEnrollment = Boolean(enrollment && enrollment.status === 'ACTIVE');
+      if (hasEnrollment && course.accessType === 'LIMITED_DAYS' && course.accessDays && enrollment) {
+        const expiryDate = new Date(enrollment.enrolledAt);
+        expiryDate.setDate(expiryDate.getDate() + Number(course.accessDays));
+        if (now > expiryDate) {
+          hasEnrollment = false;
+        }
+      }
       const hasEntitlement = entitlement && entitlement.status === 'ACTIVE' && (!entitlement.expiresAt || new Date(entitlement.expiresAt) > now);
       if (hasEnrollment || hasEntitlement) {
-        return { error: null, isProtected: true };
+        return { error: null, isProtected: true, allowDownload: false };
       }
     }
   }
@@ -314,33 +347,19 @@ async function resolveMediaFile(inputFilename: string): Promise<{
     }
   }
 
-  // 3. Fallback to database MediaAsset table (guarantees cross-instance persistence on Vercel)
+  // 3. Fallback to exact-match MediaAsset table (no fuzzy/partial name matching)
   if (!fileExists) {
     try {
-      const cleanName = safeFilename.replace(/^\d+_/, '').replace(/^media-\d+-[a-z0-9]+-?/, '');
-      let asset = await prisma.mediaAsset.findFirst({
+      const asset = await prisma.mediaAsset.findFirst({
         where: {
           data: { not: null },
           OR: [
-            { url: { endsWith: safeFilename } },
-            { url: `/uploads/videos/${safeFilename}` }
+            { url: `/uploads/videos/${safeFilename}` },
+            { url: { endsWith: `/${safeFilename}` } }
           ]
         },
         select: { data: true }
       });
-
-      if (!asset && cleanName && cleanName.length > 3) {
-        asset = await prisma.mediaAsset.findFirst({
-          where: {
-            data: { not: null },
-            OR: [
-              { url: { contains: cleanName } },
-              { name: { contains: cleanName } }
-            ]
-          },
-          select: { data: true }
-        });
-      }
 
       if (asset?.data) {
         const buf = Buffer.from(asset.data, 'base64');
