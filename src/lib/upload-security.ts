@@ -232,6 +232,38 @@ export function validateUploadedFileContent(
   if (DISALLOWED_UPLOAD_EXTENSIONS.has(normalizedExt) || (normalizedMime && disallowedMimes.has(normalizedMime))) {
     return { valid: false, error: 'Disallowed or unsafe file type (executables, HTML, and SVG are blocked).' };
   }
+
+  // Enforce declared MIME consistency with validated extension (when non-generic MIME is supplied)
+  if (normalizedMime && normalizedMime !== 'application/octet-stream') {
+    const videoExts = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.3gp', '.avi', '.ogg', '.wmv', '.flv', '.ts', '.m3u8']);
+    const audioExts = new Set(['.mp3', '.wav', '.aac', '.m4a']);
+    const imageExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico']);
+
+    if (videoExts.has(normalizedExt)) {
+      const ok =
+        normalizedMime.startsWith('video/') ||
+        (normalizedExt === '.m3u8' && (normalizedMime === 'application/vnd.apple.mpegurl' || normalizedMime === 'application/x-mpegurl')) ||
+        (normalizedExt === '.ogg' && (normalizedMime === 'audio/ogg' || normalizedMime === 'application/ogg'));
+      if (!ok) {
+        return { valid: false, error: `Declared MIME type (${normalizedMime}) does not match ${normalizedExt} video format.` };
+      }
+    } else if (audioExts.has(normalizedExt)) {
+      const ok = normalizedMime.startsWith('audio/') || (normalizedExt === '.m4a' && normalizedMime === 'video/mp4');
+      if (!ok) {
+        return { valid: false, error: `Declared MIME type (${normalizedMime}) does not match ${normalizedExt} audio format.` };
+      }
+    } else if (imageExts.has(normalizedExt)) {
+      if (!normalizedMime.startsWith('image/')) {
+        return { valid: false, error: `Declared MIME type (${normalizedMime}) does not match ${normalizedExt} image format.` };
+      }
+    } else if (normalizedExt === '.pdf') {
+      if (normalizedMime !== 'application/pdf') {
+        return { valid: false, error: `Declared MIME type (${normalizedMime}) does not match .pdf document format.` };
+      }
+    } else if (normalizedMime.startsWith('video/') || normalizedMime.startsWith('audio/') || normalizedMime.startsWith('image/')) {
+      return { valid: false, error: `Declared media MIME type (${normalizedMime}) does not match ${normalizedExt} document format.` };
+    }
+  }
   if (buf.length === 0) {
     return { valid: false, error: 'Uploaded file cannot be empty.' };
   }

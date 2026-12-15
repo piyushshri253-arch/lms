@@ -157,7 +157,11 @@ export async function GET(
           course.status === 'IN_REVIEW' ||
           course.status === 'PENDING_REVIEW')
     );
-    const isCourseOwner = Boolean(user && user.id === course.instructorId);
+    const isCourseOwner = Boolean(
+      user &&
+        user.id === course.instructorId &&
+        (!courseOrgId || isStrictTenantMatch(courseOrgId, user))
+    );
     const isAuthorizedPreviewer = isAuthorizedAdmin || isAuthorizedReviewer || isCourseOwner;
 
     // 2. Free preview lessons (only on published courses) OR server-verified authorized previewers

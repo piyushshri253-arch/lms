@@ -158,9 +158,18 @@ async function run() {
   // Tampered signature fails
   assert.strictEqual(verifySignedMediaToken(`${mediaTok.token}tampered`).valid, false);
 
+  // Instructor owning courseId but with missing/mismatched organizationId on org-scoped course is denied
+  const orglessOwnerInstructor = { id: 'inst-1', name: 'Orgless Inst', email: 'i1@x.com', role: 'INSTRUCTOR' as const, organizationId: null };
+  const wrongOrgOwnerInstructor = { id: 'inst-1', name: 'WrongOrg Inst', email: 'i2@x.com', role: 'INSTRUCTOR' as const, organizationId: 'org-b' };
+  const sameOrgOwnerInstructor = { id: 'inst-1', name: 'SameOrg Inst', email: 'i3@x.com', role: 'INSTRUCTOR' as const, organizationId: 'org-a' };
+  assert.strictEqual(canManageCourse(orglessOwnerInstructor, { instructorId: 'inst-1', organizationId: 'org-a' }), false);
+  assert.strictEqual(canManageCourse(wrongOrgOwnerInstructor, { instructorId: 'inst-1', organizationId: 'org-a' }), false);
+  assert.strictEqual(canManageCourse(sameOrgOwnerInstructor, { instructorId: 'inst-1', organizationId: 'org-a' }), true);
+
   console.log('[PASS] MTL-SEC-001.1: Signed media token enforces exact fileName binding (rejects other files in same lesson).');
   console.log('[PASS] MTL-SEC-001.2: Signed media token enforces exact mediaType binding (VIDEO token cannot authorize PDF).');
   console.log('[PASS] MTL-SEC-001.3: Signed media token enforces mandatory exp claim and rejects tampered signatures.');
+  console.log('[PASS] MTL-SEC-001.4: Instructor tenant check denies orgless/cross-org owner on org-scoped courses.');
 
   // -----------------------------------------------------------------------
   // MTL-SEC-002: Strict Tenant Isolation & Complete File-Content Validation
@@ -209,11 +218,14 @@ async function run() {
   assert.strictEqual(validateUploadedFileContent(Buffer.from('fake-doc'), '.doc').valid, false);
   assert.strictEqual(validateUploadedFileContent(Buffer.from('Rar!\x1a\x07\x00'), '.rar').valid, true);
   assert.strictEqual(validateUploadedFileContent(Buffer.from('OggS\x00\x02'), '.ogg').valid, true);
+  // Forged MIME mismatch (valid PDF bytes + .pdf ext + video/mp4 MIME) must be rejected
+  assert.strictEqual(validateUploadedFileContent(Buffer.from('%PDF-1.7\n'), '.pdf', 'video/mp4').valid, false);
+  assert.strictEqual(validateUploadedFileContent(Buffer.from('%PDF-1.7\n'), '.pdf', 'application/pdf').valid, true);
 
   console.log('[PASS] MTL-SEC-002.1: Strict tenant isolation blocks orgless/cross-org ADMIN on org-scoped and null-org courses.');
   console.log('[PASS] MTL-SEC-002.2: Streaming upload limit enforces 413 even when Content-Length is absent.');
   console.log('[PASS] MTL-SEC-002.3: Magic-byte validation blocks disguised executables, SVG XSS, and invalid signatures.');
-  console.log('[PASS] MTL-SEC-002.4: Magic-byte validation accepts valid MP3/ID3, OLE DOC, RAR, and OGG signatures.');
+  console.log('[PASS] MTL-SEC-002.4: Magic-byte + MIME consistency rejects forged video/mp4 MIME on valid .pdf files.');
 
   // -----------------------------------------------------------------------
   // MTL-SEC-003: SEO Role-Permission Matrix

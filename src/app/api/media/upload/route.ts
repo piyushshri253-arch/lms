@@ -148,8 +148,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: contentCheck.error }, { status: 400 });
       }
 
-      const isVideoFile = file.type.startsWith('video/') || SUPPORTED_VIDEO_EXTENSIONS.includes(ext);
-      const isImageFile = file.type.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico'].includes(ext);
+      // Classify strictly from validated extension (never trust client-supplied file.type)
+      const isVideoFile =
+        SUPPORTED_VIDEO_EXTENSIONS.includes(ext) ||
+        ['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.3gp', '.avi', '.ogg', '.wmv', '.flv', '.ts', '.m3u8'].includes(ext);
+      const isImageFile = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico'].includes(ext);
       const isDocFile = !isVideoFile && !isImageFile;
 
       const rawBaseName = path.parse(file.name).name;

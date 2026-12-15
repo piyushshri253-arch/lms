@@ -303,19 +303,42 @@ async function authorizeMediaRequest(
   }
 
   // Check MediaAsset ownership / course ownership if no lesson matched
-  if (linkedLessons.length === 0 && linkedAssets.length > 0) {
+  if (exactLinkedLessons.length === 0 && linkedAssets.length > 0) {
     for (const asset of linkedAssets) {
-      if (asset.uploadedBy === user.id) {
-        return { error: null, isProtected: true };
-      }
-      if (asset.courseId) {
-        const course = await prisma.course.findUnique({
-          where: { id: asset.courseId },
-          select: { id: true, instructorId: true, organizationId: true, reviewedById: true, status: true }
-        });
-        if (course && isUserAuthorizedForCourse(user, course)) {
-          return { error: null, isProtected: true };
+      if (asset.courseId || asset.lessonId) {
+        let course: {
+          id: string;
+          instructorId: string;
+          organizationId: string | null;
+          reviewedById?: string | null;
+          status: string;
+        } | null = null;
+        if (asset.courseId) {
+          course = await prisma.course.findUnique({
+            where: { id: asset.courseId },
+            select: { id: true, instructorId: true, organizationId: true, reviewedById: true, status: true }
+          });
+        } else if (asset.lessonId) {
+          const lesson = await prisma.lesson.findUnique({
+            where: { id: asset.lessonId },
+            select: {
+              section: {
+                select: {
+                  course: {
+                    select: { id: true, instructorId: true, organizationId: true, reviewedById: true, status: true }
+                  }
+                }
+              }
+            }
+          });
+          course = lesson?.section?.course || null;
         }
+        if (course && isUserAuthorizedForCourse(user, course)) {
+          return { error: null, isProtected: true, allowDownload: true };
+        }
+      } else if (asset.uploadedBy === user.id) {
+        // Uploader shortcut applies only to genuinely unlinked personal-library assets
+        return { error: null, isProtected: true, allowDownload: true };
       }
     }
   }
