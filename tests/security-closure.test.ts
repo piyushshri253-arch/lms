@@ -103,7 +103,11 @@ async function run() {
   delete process.env.ENCRYPTION_SECRET_PREVIOUS;
   assert.strictEqual(decryptSecret(reEncryptedV2), originalPlaintext);
 
-  console.log('[PASS] MTL-SEC-004: Independent >=32B secrets & rotation (JWT + Encryption) verified.');
+  console.log('[PASS] MTL-SEC-004.1: Missing JWT_SECRET, MEDIA_SIGNING_SECRET, and ENCRYPTION_SECRET fail closed in production.');
+  console.log('[PASS] MTL-SEC-004.2: Secrets < 32 bytes fail closed for JWT_SECRET, MEDIA_SIGNING_SECRET, and ENCRYPTION_SECRET.');
+  console.log('[PASS] MTL-SEC-004.3: Duplicated/non-distinct secrets fail closed in production.');
+  console.log('[PASS] MTL-SEC-004.4: JWT_SECRET rotation immediately invalidates prior session tokens.');
+  console.log('[PASS] MTL-SEC-004.5: ENCRYPTION_SECRET_PREVIOUS recovers encrypted DB values & re-encrypts with new key.');
 
   // -----------------------------------------------------------------------
   // MTL-SEC-001: Signed Media Token Exact Binding & Expiry
@@ -141,7 +145,12 @@ async function run() {
   const noExpSig = crypto.createHmac('sha256', getMediaSigningSecret()).update(noExpBody).digest('base64url');
   assert.strictEqual(verifySignedMediaToken(`${noExpBody}.${noExpSig}`).valid, false);
 
-  console.log('[PASS] MTL-SEC-001: Signed media token exact file, type, course/lesson & mandatory exp verified.');
+  // Tampered signature fails
+  assert.strictEqual(verifySignedMediaToken(`${mediaTok.token}tampered`).valid, false);
+
+  console.log('[PASS] MTL-SEC-001.1: Signed media token enforces exact fileName binding (rejects other files in same lesson).');
+  console.log('[PASS] MTL-SEC-001.2: Signed media token enforces exact mediaType binding (VIDEO token cannot authorize PDF).');
+  console.log('[PASS] MTL-SEC-001.3: Signed media token enforces mandatory exp claim and rejects tampered signatures.');
 
   // -----------------------------------------------------------------------
   // MTL-SEC-002: Strict Tenant Isolation & Complete File-Content Validation
@@ -165,7 +174,9 @@ async function run() {
   assert.strictEqual(validateUploadedFileContent(Buffer.from('Rar!\x1a\x07\x00'), '.rar').valid, true);
   assert.strictEqual(validateUploadedFileContent(Buffer.from('OggS\x00\x02'), '.ogg').valid, true);
 
-  console.log('[PASS] MTL-SEC-002: Strict tenant isolation & magic-byte validation verified.');
+  console.log('[PASS] MTL-SEC-002.1: Strict tenant isolation blocks orgless ADMIN and cross-org ADMIN on org-scoped courses.');
+  console.log('[PASS] MTL-SEC-002.2: Magic-byte validation blocks disguised executables, SVG XSS, and invalid signatures.');
+  console.log('[PASS] MTL-SEC-002.3: Magic-byte validation accepts valid MP3/ID3, OLE DOC, RAR, and OGG signatures.');
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 
