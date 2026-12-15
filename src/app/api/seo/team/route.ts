@@ -11,11 +11,10 @@ function hasSeoReadAccess(user: AuthSessionUser): boolean {
 }
 
 function hasSeoManagerAccess(user: AuthSessionUser): boolean {
-  if (user.role === 'SUPER_ADMIN' || user.role === 'LMS_ADMIN' || user.role === 'SALES_ADMIN') {
+  if (user.role === 'SUPER_ADMIN' || user.role === 'SEO_MANAGER') {
     return true;
   }
-  if (user.role === 'SEO_MANAGER') return true;
-  if (user.role === 'ADMIN') {
+  if (isAdminRole(user.role)) {
     return Boolean(
       user.permissions?.includes('ALL') ||
       user.permissions?.includes('seo.manage') ||
@@ -26,14 +25,44 @@ function hasSeoManagerAccess(user: AuthSessionUser): boolean {
 }
 
 function canManageTargetSpecialist(actor: AuthSessionUser, targetRole: string): boolean {
+  // Never allow modifying Super Admins or unrelated non-SEO platform users through this endpoint
+  if (targetRole === 'SUPER_ADMIN' || !SEO_ROLES.includes(targetRole)) {
+    return false;
+  }
   if (actor.role === 'SUPER_ADMIN') return true;
   if (isAdminRole(actor.role)) {
-    return targetRole !== 'SUPER_ADMIN' && hasSeoManagerAccess(actor);
+    return hasSeoManagerAccess(actor);
   }
   if (actor.role === 'SEO_MANAGER') {
     return targetRole === 'SEO_SPECIALIST' || targetRole === 'SEO';
   }
   return false;
+}
+
+async function recordSeoAuditLog(
+  actor: AuthSessionUser,
+  action: string,
+  entityId: string,
+  description: string,
+  req: NextRequest
+) {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        organizationId: actor.organizationId || null,
+        adminId: actor.id,
+        adminEmail: actor.email,
+        action,
+        entity: 'User',
+        entityId,
+        description,
+        ipAddress: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null,
+        userAgent: req.headers.get('user-agent') || null
+      }
+    });
+  } catch (err) {
+    console.error('[SEO AuditLog Error]:', err);
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -121,7 +150,17 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { name, email, password, customRole, phone } = body;
+    const { name, email, password, customRole, phone, role: submittedRole, permissions: submittedPermissions } = body;
+
+    if (
+      (submittedRole !== undefined && submittedRole !== 'SEO_SPECIALIST') ||
+      submittedPermissions !== undefined
+    ) {
+      return NextResponse.json(
+        { error: 'Forbidden: Privilege escalation or custom permission assignment is not allowed.' },
+        { status: 403 }
+      );
+    }
 
     if (!name || typeof name !== 'string' || !name.trim()) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 });
@@ -174,6 +213,14 @@ export async function POST(req: NextRequest) {
       }
     });
 
+    await recordSeoAuditLog(
+      actor,
+      'SEO_ACCOUNT_CREATED',
+      newUser.id,
+      `Created SEO specialist account ${newUser.email} (${newUser.customRole})`,
+      req
+    );
+
     return NextResponse.json({
       success: true,
       user: newUser,
@@ -224,6 +271,14 @@ export async function DELETE(req: NextRequest) {
 
     await prisma.user.delete({ where: { id: userId } });
 
+    await recordSeoAuditLog(
+      actor,
+      'SEO_ACCOUNT_DELETED',
+      target.id,
+      `Deleted SEO specialist account ${target.email} (${target.role})`,
+      req
+    );
+
     return NextResponse.json({ success: true, message: `User ${target.name} removed successfully.` });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Failed to remove user.' }, { status: 500 });
@@ -241,7 +296,29 @@ export async function PUT(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { userId, email, name, phone, customRole, currentPassword, newPassword } = body;
+    const {
+      userId,
+      email,
+      name,
+      phone,
+      customRole,
+      currentPassword,
+      newPassword,
+      role: submittedRole,
+      permissions: submittedPermissions,
+      sessionVersion: submittedSessionVersion
+    } = body;
+
+    if (
+      submittedRole !== undefined ||
+      submittedPermissions !== undefined ||
+      submittedSessionVersion !== undefined
+    ) {
+      return NextResponse.json(
+        { error: 'Forbidden: Role, permission, and sessionVersion fields cannot be modified through this endpoint.' },
+        { status: 403 }
+      );
+    }
 
     let target = null;
     if (userId) {
@@ -324,6 +401,24 @@ export async function PUT(req: NextRequest) {
           createdAt: true
         }
       });
+
+      if (updateData.password) {
+        await recordSeoAuditLog(
+          actor,
+          isAdminReset ? 'SEO_ADMIN_PASSWORD_RESET' : 'SEO_SELF_PASSWORD_CHANGE',
+          target.id,
+          `${isAdminReset ? 'Administrative password reset' : 'Self-service password change'} for ${target.email}`,
+          req
+        );
+      } else if (updateData.customRole) {
+        await recordSeoAuditLog(
+          actor,
+          'SEO_ACCOUNT_UPDATED',
+          target.id,
+          `Updated SEO role/profile for ${target.email} (${updateData.customRole})`,
+          req
+        );
+      }
     }
 
     return NextResponse.json({

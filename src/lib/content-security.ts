@@ -164,19 +164,27 @@ export function createSignedMediaToken(payload: SignedMediaTokenPayload): {
 export function verifySignedMediaToken(
   token: string,
   expectedUserId?: string,
-  expectedLessonId?: string
+  expectedLessonId?: string,
+  expectedCourseId?: string,
+  expectedMediaType?: 'VIDEO' | 'PDF' | 'DOWNLOAD'
 ): { valid: boolean; payload?: SignedMediaTokenPayload; error?: string } {
   try {
     if (!token || !token.includes('.')) {
       return { valid: false, error: 'Malformed signed media token.' };
     }
-    const [dataB64, sig] = token.split('.');
+    const parts = token.split('.');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      return { valid: false, error: 'Malformed signed media token.' };
+    }
+    const [dataB64, sig] = parts;
     const expectedSig = crypto
       .createHmac('sha256', getSigningSecret())
       .update(dataB64)
       .digest('base64url');
 
-    if (sig !== expectedSig) {
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
       return { valid: false, error: 'Invalid cryptographic signature on media token.' };
     }
 
@@ -184,11 +192,37 @@ export function verifySignedMediaToken(
       Buffer.from(dataB64, 'base64url').toString('utf8')
     );
 
+    if (!payload.exp || typeof payload.exp !== 'number') {
+      return { valid: false, error: 'Signed media token is missing mandatory expiration.' };
+    }
+
     const nowSec = Math.floor(Date.now() / 1000);
-    if (payload.exp && payload.exp < nowSec) {
+    if (payload.exp < nowSec) {
       return {
         valid: false,
         error: 'Signed media token has expired. Please refresh the course player.'
+      };
+    }
+
+    if (!payload.courseId || !payload.lessonId) {
+      return {
+        valid: false,
+        error: 'Signed media token is missing required course or lesson binding.'
+      };
+    }
+
+    if (expectedCourseId && payload.courseId !== expectedCourseId) {
+      return {
+        valid: false,
+        error: 'Access Denied: Signed media token is not valid for this course.'
+      };
+    }
+
+    const tokenMediaType = payload.mediaType || payload.resourceType;
+    if (expectedMediaType && tokenMediaType && tokenMediaType !== expectedMediaType) {
+      return {
+        valid: false,
+        error: 'Access Denied: Signed media token media type mismatch.'
       };
     }
 

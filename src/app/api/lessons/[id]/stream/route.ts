@@ -40,6 +40,7 @@ export async function GET(
                 status: true,
                 instructorId: true,
                 organizationId: true,
+                reviewedById: true,
                 accessType: true,
                 accessDays: true
               }
@@ -135,7 +136,13 @@ export async function GET(
         (user.role === 'SUPER_ADMIN' || validateTenantOwnership((course as any).organizationId, user))
     );
     const isAuthorizedReviewer = Boolean(
-      user && (user.role === 'REVIEWER' || user.role === 'AUDITOR')
+      user &&
+        (user.role === 'REVIEWER' || user.role === 'AUDITOR') &&
+        validateTenantOwnership((course as any).organizationId, user) &&
+        (!(course as any).reviewedById ||
+          (course as any).reviewedById === user.id ||
+          course.status === 'IN_REVIEW' ||
+          course.status === 'PENDING_REVIEW')
     );
     const isCourseOwner = Boolean(user && user.id === course.instructorId);
     const isAuthorizedPreviewer = isAuthorizedAdmin || isAuthorizedReviewer || isCourseOwner;

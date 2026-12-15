@@ -4,9 +4,11 @@ function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
+const MIN_SECRET_BYTES = 32;
+
 /**
  * Returns the UTF-8 encoded JWT signing secret for session and OAuth tokens.
- * Fails closed in production if JWT_SECRET is missing or blank.
+ * Fails closed in production if JWT_SECRET is missing, blank, or shorter than 32 bytes.
  */
 export function getJwtSecretBytes(): Uint8Array {
   const secret = process.env.JWT_SECRET?.trim();
@@ -16,12 +18,18 @@ export function getJwtSecretBytes(): Uint8Array {
     }
     return textEncoder.encode('dev-only-insecure-jwt-secret-do-not-use-in-prod');
   }
-  return textEncoder.encode(secret);
+  const encoded = textEncoder.encode(secret);
+  if (isProductionRuntime() && encoded.length < MIN_SECRET_BYTES) {
+    throw new Error(
+      `FATAL: JWT_SECRET must be at least ${MIN_SECRET_BYTES} bytes in production.`
+    );
+  }
+  return encoded;
 }
 
 /**
  * Returns an independent high-entropy secret for signing protected media URLs (st_token).
- * Fails closed in production if MEDIA_SIGNING_SECRET (or CONTENT_SIGNING_SECRET) is missing or blank.
+ * Fails closed in production if MEDIA_SIGNING_SECRET (or CONTENT_SIGNING_SECRET) is missing, blank, or shorter than 32 bytes.
  */
 export function getMediaSigningSecret(): string {
   const secret =
@@ -34,6 +42,11 @@ export function getMediaSigningSecret(): string {
       );
     }
     return 'dev-only-insecure-media-secret-do-not-use-in-prod';
+  }
+  if (isProductionRuntime() && textEncoder.encode(secret).length < MIN_SECRET_BYTES) {
+    throw new Error(
+      `FATAL: MEDIA_SIGNING_SECRET must be at least ${MIN_SECRET_BYTES} bytes in production.`
+    );
   }
   return secret;
 }

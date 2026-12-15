@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/auth';
+import {
+  requireUploadAuth,
+  verifyTargetCourseAndLesson,
+  validateUploadedFileContent
+} from '@/lib/upload-security';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -61,7 +65,6 @@ const ALL_SUPPORTED_EXTENSIONS = Array.from(
     '.jpg',
     '.jpeg',
     '.webp',
-    '.svg',
     '.gif',
     '.bmp',
     '.ico',
@@ -78,35 +81,9 @@ const DANGEROUS_EXTENSIONS = ['.exe', '.bat', '.cmd', '.sh', '.vbs', '.msi', '.d
 
 export async function POST(req: NextRequest) {
   try {
-    let user: any = null;
-    try {
-      user = await getCurrentUser();
-    } catch {}
-
-    // Resilient fallback for course authoring in local/dev/admin contexts
-    if (!user) {
-      const dbUser = await prisma.user.findFirst({
-        where: { role: { in: ['INSTRUCTOR', 'ADMIN', 'SUPER_ADMIN', 'LMS_ADMIN', 'SALES_ADMIN'] } }
-      }).catch(() => null);
-
-      if (dbUser) {
-        user = {
-          id: dbUser.id,
-          name: dbUser.name,
-          email: dbUser.email,
-          role: dbUser.role as any,
-          platform: 'LMS'
-        };
-      } else {
-        user = {
-          id: 'system-course-author',
-          name: 'Course Instructor',
-          email: 'instructor@morenateach.com',
-          role: 'INSTRUCTOR',
-          platform: 'LMS'
-        };
-      }
-    }
+    const auth = await requireUploadAuth();
+    if (auth.error) return auth.error;
+    const user = auth.user;
 
     const contentType = req.headers.get('content-type') || '';
 
@@ -135,20 +112,31 @@ export async function POST(req: NextRequest) {
               1
             )}MB) exceeds maximum limit of 500MB.`
           },
-          { status: 400 }
+          { status: 413 }
         );
       }
 
       const ext = (path.extname(file.name) || '').toLowerCase();
-      if (DANGEROUS_EXTENSIONS.includes(ext)) {
+      if (DANGEROUS_EXTENSIONS.includes(ext) || (ext && !ALL_SUPPORTED_EXTENSIONS.includes(ext))) {
         return NextResponse.json(
-          { error: 'Executable files cannot be uploaded for security reasons.' },
+          { error: 'Unsupported or disallowed file extension.' },
           { status: 400 }
         );
       }
 
+      // Verify course & lesson ownership BEFORE writing files or creating media records
+      const targetCheck = await verifyTargetCourseAndLesson(user, rawCourseId, rawLessonId);
+      if (targetCheck.error) return targetCheck.error;
+      const { validCourseId, validLessonId } = targetCheck;
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const contentCheck = validateUploadedFileContent(buffer, ext, file.type);
+      if (!contentCheck.valid) {
+        return NextResponse.json({ error: contentCheck.error }, { status: 400 });
+      }
+
       const isVideoFile = file.type.startsWith('video/') || SUPPORTED_VIDEO_EXTENSIONS.includes(ext);
-      const isImageFile = file.type.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif', '.bmp', '.ico'].includes(ext);
+      const isImageFile = file.type.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico'].includes(ext);
       const isDocFile = !isVideoFile && !isImageFile;
 
       const rawBaseName = path.parse(file.name).name;
@@ -157,149 +145,102 @@ export async function POST(req: NextRequest) {
         .trim()
         .replace(/\s+/g, '_') || (isVideoFile ? 'lecture' : 'resource');
       const safeFilename = `${Date.now()}_${cleanBase}${ext || (isVideoFile ? '.mp4' : '.doc')}`;
-      const buffer = Buffer.from(await file.arrayBuffer());
       const fileChecksum = crypto.createHash('sha256').update(buffer).digest('hex');
 
       const publicVideoUrl = `/uploads/videos/${safeFilename}`;
 
+      let persistedToDisk = false;
       try {
         const uploadDir = ensureVideoUploadDir();
         const filePath = path.join(uploadDir, safeFilename);
         await fs.promises.writeFile(filePath, buffer);
+        persistedToDisk = true;
       } catch {
-        // On Vercel serverless, public/ is read-only (EROFS). Write to /tmp and our /uploads/videos/[filename] route streams it
         try {
           const tmpPath = path.join(os.tmpdir(), safeFilename);
           await fs.promises.writeFile(tmpPath, buffer);
+          persistedToDisk = true;
         } catch {}
+      }
+
+      const base64Data = buffer.length <= 50 * 1024 * 1024 ? buffer.toString('base64') : null;
+      if (!persistedToDisk && !base64Data) {
+        return NextResponse.json({ error: 'Failed to persist uploaded file.' }, { status: 500 });
       }
 
       const assetName = customTitle || file.name.replace(ext, '');
 
-      // Verify whether courseId and lessonId exist in DB (ignore temporary client IDs like les-1790...)
-      let validCourseId: string | null = null;
-      let validLessonId: string | null = null;
-
-      if (rawCourseId && !rawCourseId.startsWith('sec-') && !rawCourseId.startsWith('les-')) {
-        const existingCourse = await prisma.course
-          .findUnique({ where: { id: rawCourseId }, select: { id: true } })
-          .catch(() => null);
-        if (existingCourse) validCourseId = existingCourse.id;
-      }
-
-      if (rawLessonId && !rawLessonId.startsWith('les-') && !rawLessonId.startsWith('sub-')) {
-        const existingLesson = await prisma.lesson
-          .findUnique({
-            where: { id: rawLessonId },
-            include: { section: { include: { course: true } } }
-          })
-          .catch(() => null);
-
-        if (existingLesson) {
-          validLessonId = existingLesson.id;
-          const isAllowed =
-            user.role === 'ADMIN' ||
-            user.role === 'SUPER_ADMIN' ||
-            user.role === 'LMS_ADMIN' ||
-            user.role === 'SALES_ADMIN' ||
-            (user.role === 'INSTRUCTOR' && existingLesson.section.course.instructorId === user.id);
-
-          if (isAllowed) {
-            let updatedResourcesStr: string | undefined = undefined;
-            if (isDocFile) {
-              try {
-                let parsed: any = null;
-                try {
-                  parsed = JSON.parse(existingLesson.resources || '[]');
-                } catch {}
-                const currentList = Array.isArray(parsed?.resourcesList)
-                  ? parsed.resourcesList
-                  : [];
-                const newRes = {
-                  id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  name: file.name,
-                  url: publicVideoUrl,
-                  type: (ext === '.pdf') ? 'PDF' : (['.zip', '.rar', '.7z'].includes(ext) ? 'ZIP' : (isImageFile ? 'IMAGE' : 'DOC')),
-                  sizeBytes: file.size
-                };
-                const updatedList = [...currentList, newRes];
-                updatedResourcesStr = JSON.stringify({
-                  subLessons: parsed?.subLessons || (Array.isArray(parsed) ? parsed : []),
-                  videoFileName: parsed?.videoFileName,
-                  resourceFileName: file.name,
-                  resourcesList: updatedList
-                });
-              } catch {}
-            }
-
-            const newType = isVideoFile
-              ? 'VIDEO'
-              : existingLesson.videoUrl
-              ? existingLesson.type
-              : (isDocFile ? 'PDF' : existingLesson.type);
-
-            await prisma.lesson
-              .update({
-                where: { id: existingLesson.id },
-                data: {
-                  videoUrl: isVideoFile ? publicVideoUrl : undefined,
-                  pdfUrl: isDocFile ? publicVideoUrl : undefined,
-                  fileUrl: !isVideoFile && !isDocFile ? publicVideoUrl : undefined,
-                  type: newType,
-                  resources: updatedResourcesStr !== undefined ? updatedResourcesStr : undefined,
-                  duration: isVideoFile ? durationText : undefined,
-                  durationSeconds: isVideoFile ? durationSeconds : undefined
-                }
-              })
-              .catch(() => {});
-          }
+      const mediaAsset = await prisma.mediaAsset.create({
+        data: {
+          name: assetName,
+          url: publicVideoUrl,
+          type: isImageFile ? 'IMAGE' : isDocFile ? 'DOCUMENT' : 'VIDEO',
+          provider: 'DIRECT_UPLOAD',
+          format: (ext || '').replace('.', '') || (isVideoFile ? 'mp4' : 'doc'),
+          checksum: fileChecksum,
+          sizeBytes: file.size,
+          durationSeconds,
+          durationText,
+          status: 'READY',
+          uploadedBy: user.id,
+          uploadedByUser: `${user.name} (${user.role})`,
+          courseId: validCourseId,
+          lessonId: validLessonId,
+          data: base64Data
         }
-      }
+      });
 
-      // Store base64 data for files up to 50 MB to guarantee cross-instance persistence across serverless environments like Vercel
-      const base64Data = buffer.length <= 50 * 1024 * 1024 ? buffer.toString('base64') : null;
-      let mediaAsset: any = null;
-      try {
-        mediaAsset = await prisma.mediaAsset.create({
-          data: {
-            name: assetName,
+      if (validLessonId) {
+        const existingLesson = await prisma.lesson.findUnique({
+          where: { id: validLessonId },
+          select: { id: true, videoUrl: true, type: true, resources: true }
+        });
+        if (!existingLesson) {
+          return NextResponse.json({ error: 'Target lesson disappeared during upload.' }, { status: 404 });
+        }
+
+        let updatedResourcesStr: string | undefined = undefined;
+        if (isDocFile) {
+          let parsed: any = null;
+          try {
+            parsed = JSON.parse(existingLesson.resources || '[]');
+          } catch {}
+          const currentList = Array.isArray(parsed?.resourcesList) ? parsed.resourcesList : [];
+          const newRes = {
+            id: `res-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
             url: publicVideoUrl,
-            type: isImageFile ? 'IMAGE' : isDocFile ? 'DOCUMENT' : 'VIDEO',
-            provider: 'DIRECT_UPLOAD',
-            format: (ext || '').replace('.', '') || (isVideoFile ? 'mp4' : 'doc'),
-            checksum: fileChecksum,
-            sizeBytes: file.size,
-            durationSeconds,
-            durationText,
-            status: 'READY',
-            uploadedBy: user.id,
-            uploadedByUser: `${user.name} (${user.role})`,
-            courseId: validCourseId,
-            lessonId: validLessonId,
-            data: base64Data
+            type: ext === '.pdf' ? 'PDF' : ['.zip', '.rar', '.7z'].includes(ext) ? 'ZIP' : isImageFile ? 'IMAGE' : 'DOC',
+            sizeBytes: file.size
+          };
+          updatedResourcesStr = JSON.stringify({
+            subLessons: parsed?.subLessons || (Array.isArray(parsed) ? parsed : []),
+            videoFileName: parsed?.videoFileName,
+            resourceFileName: file.name,
+            resourcesList: [...currentList, newRes]
+          });
+        }
+
+        const newType = isVideoFile
+          ? 'VIDEO'
+          : existingLesson.videoUrl
+          ? existingLesson.type
+          : isDocFile
+          ? 'PDF'
+          : existingLesson.type;
+
+        await prisma.lesson.update({
+          where: { id: existingLesson.id },
+          data: {
+            videoUrl: isVideoFile ? publicVideoUrl : undefined,
+            pdfUrl: isDocFile ? publicVideoUrl : undefined,
+            fileUrl: !isVideoFile && !isDocFile ? publicVideoUrl : undefined,
+            type: newType,
+            resources: updatedResourcesStr !== undefined ? updatedResourcesStr : undefined,
+            duration: isVideoFile ? durationText : undefined,
+            durationSeconds: isVideoFile ? durationSeconds : undefined
           }
         });
-      } catch {
-        try {
-          mediaAsset = await prisma.mediaAsset.create({
-            data: {
-              name: assetName,
-              url: publicVideoUrl,
-              type: isImageFile ? 'IMAGE' : isDocFile ? 'DOCUMENT' : 'VIDEO',
-              provider: 'DIRECT_UPLOAD',
-              format: (ext || '').replace('.', '') || (isVideoFile ? 'mp4' : 'doc'),
-              checksum: fileChecksum,
-              sizeBytes: file.size,
-              durationSeconds,
-              durationText,
-              status: 'READY',
-              uploadedBy: user.id,
-              uploadedByUser: `${user.name} (${user.role})`,
-              courseId: validCourseId,
-              lessonId: validLessonId
-            }
-          });
-        } catch {}
       }
 
       return NextResponse.json({
@@ -321,6 +262,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Video URL or file is required.' }, { status: 400 });
     }
 
+    const targetCheck = await verifyTargetCourseAndLesson(user, courseId, lessonId);
+    if (targetCheck.error) return targetCheck.error;
+    const { validCourseId, validLessonId } = targetCheck;
+
     const analysis = analyzeExternalVideoSource(url);
     if (!analysis.isValid) {
       return NextResponse.json({ error: analysis.errorMessage || 'Invalid video URL.' }, { status: 400 });
@@ -328,26 +273,35 @@ export async function POST(req: NextRequest) {
 
     const assetName = title || `${analysis.provider} Lecture Asset`;
 
-    let mediaAsset: any = null;
-    try {
-      mediaAsset = await prisma.mediaAsset.create({
+    const mediaAsset = await prisma.mediaAsset.create({
+      data: {
+        name: assetName,
+        url: analysis.cleanUrl,
+        type: 'VIDEO',
+        provider: analysis.provider,
+        format: analysis.format || 'stream',
+        sizeBytes: 0,
+        durationSeconds: Number(durationSeconds) || 720,
+        durationText: durationText || '12:00',
+        status: 'READY',
+        uploadedBy: user.id,
+        uploadedByUser: `${user.name} (${user.role})`,
+        courseId: validCourseId,
+        lessonId: validLessonId
+      }
+    });
+
+    if (validLessonId) {
+      await prisma.lesson.update({
+        where: { id: validLessonId },
         data: {
-          name: assetName,
-          url: analysis.cleanUrl,
+          videoUrl: analysis.cleanUrl,
           type: 'VIDEO',
-          provider: analysis.provider,
-          format: analysis.format || 'stream',
-          sizeBytes: 0,
-          durationSeconds: Number(durationSeconds) || 720,
-          durationText: durationText || '12:00',
-          status: 'READY',
-          uploadedBy: user.id,
-          uploadedByUser: `${user.name} (${user.role})`,
-          courseId: null,
-          lessonId: null
+          duration: durationText || '12:00',
+          durationSeconds: Number(durationSeconds) || 720
         }
       });
-    } catch {}
+    }
 
     return NextResponse.json({
       success: true,
