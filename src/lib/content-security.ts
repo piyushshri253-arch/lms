@@ -121,12 +121,10 @@ export interface SignedMediaTokenPayload {
   exp?: number;
 }
 
+import { getMediaSigningSecret } from './secrets';
+
 function getSigningSecret(): string {
-  return (
-    process.env.JWT_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    'morena-teach-lms-256bit-content-drm-secret-key-2026'
-  );
+  return getMediaSigningSecret();
 }
 
 /**

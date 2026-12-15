@@ -395,10 +395,12 @@ export async function checkSystemHealth(): Promise<{
 /**
  * AES-256-GCM Secret Encryption & Decryption
  */
+import { getEncryptionSecret } from './secrets';
+
 const ENCRYPTION_ALGO = 'aes-256-gcm';
 
-function getEncryptionKey(fallbackSecret?: string): Buffer {
-  const secret = fallbackSecret || process.env.ENCRYPTION_SECRET || process.env.JWT_SECRET || 'morena-teach-production-secure-jwt-key-2026-super-secret';
+function getEncryptionKey(overrideSecret?: string): Buffer {
+  const secret = getEncryptionSecret(overrideSecret);
   return crypto.createHash('sha256').update(secret).digest();
 }
 
@@ -420,11 +422,11 @@ export function decryptSecret(cipherText: string): string {
       return cipherText;
     }
 
-    const candidateKeys = [
-      undefined,
-      'morena-teach-production-secure-jwt-key-2026-super-secret',
-      'aadhyara-default-secret-key-32b-length-secure!'
-    ];
+    const candidateKeys: (string | undefined)[] = [undefined];
+    const prevSecret = process.env.ENCRYPTION_SECRET_PREVIOUS?.trim();
+    if (prevSecret) {
+      candidateKeys.push(prevSecret);
+    }
 
     for (const candidateKey of candidateKeys) {
       try {

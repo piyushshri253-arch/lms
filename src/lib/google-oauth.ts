@@ -1,9 +1,6 @@
 import { SignJWT, jwtVerify } from 'jose';
 import type { NextRequest } from 'next/server';
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'morena-teach-saas-production-secure-jwt-key-2026'
-);
+import { getJwtSecretBytes } from './secrets';
 
 export const GOOGLE_OAUTH_STATE_COOKIE = 'mt_google_oauth_state';
 export const GOOGLE_SIGNUP_PREFILL_COOKIE = 'mt_google_signup_token';
@@ -71,7 +68,7 @@ export async function createGoogleOAuthStateToken(payload: GoogleOAuthStatePaylo
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('10m')
-    .sign(JWT_SECRET);
+    .sign(getJwtSecretBytes());
 }
 
 export async function verifyGoogleOAuthStateToken(
@@ -79,7 +76,7 @@ export async function verifyGoogleOAuthStateToken(
 ): Promise<GoogleOAuthStatePayload | null> {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecretBytes());
     return payload as unknown as GoogleOAuthStatePayload;
   } catch {
     return null;
@@ -93,7 +90,7 @@ export async function createGoogleSignupPrefillToken(
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('30m')
-    .sign(JWT_SECRET);
+    .sign(getJwtSecretBytes());
 }
 
 export async function verifyGoogleSignupPrefillToken(
@@ -101,7 +98,7 @@ export async function verifyGoogleSignupPrefillToken(
 ): Promise<GoogleSignupPrefillPayload | null> {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecretBytes());
     if (!payload || payload.verified !== true || typeof payload.email !== 'string') {
       return null;
     }

@@ -1,10 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { jwtVerify } from 'jose';
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'morena-teach-saas-production-secure-jwt-key-2026'
-);
+import { getJwtSecretBytes } from '@/lib/secrets';
 
 const SALES_COOKIE = 'sales_session_token';
 const LMS_COOKIE = 'lms_session_token';
@@ -25,7 +22,7 @@ interface TokenPayload {
 async function verifyToken(token?: string): Promise<TokenPayload | null> {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecretBytes());
     return payload as unknown as TokenPayload;
   } catch {
     return null;

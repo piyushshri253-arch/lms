@@ -5,10 +5,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from './prisma';
 import { UserRole, PlatformType, DEFAULT_ROLE_PERMISSIONS } from './permissions';
-
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'morena-teach-saas-production-secure-jwt-key-2026'
-);
+import { getJwtSecretBytes } from './secrets';
 
 export const SALES_COOKIE_NAME = 'sales_session_token';
 export const LMS_COOKIE_NAME = 'lms_session_token';
@@ -61,12 +58,12 @@ export async function createSessionToken(payload: AuthSessionUser): Promise<stri
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('7d')
-    .sign(JWT_SECRET);
+    .sign(getJwtSecretBytes());
 }
 
 export async function verifySessionToken(token: string): Promise<AuthSessionUser | null> {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const { payload } = await jwtVerify(token, getJwtSecretBytes());
     return payload as unknown as AuthSessionUser;
   } catch {
     return null;
