@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import path from 'path';
-import { getCurrentUser, getReviewerCurrentUser, isAdminRole, validateTenantOwnership } from '@/lib/auth';
+import { getCurrentUser, getReviewerCurrentUser, isAdminRole } from '@/lib/auth';
+import { isStrictTenantMatch } from '@/lib/upload-security';
 
 function extractMediaBasename(rawUrl?: string | null): string | undefined {
   if (!rawUrl) return undefined;
@@ -141,15 +142,16 @@ export async function GET(
     }
 
     // Determine preview & governance rights strictly server-side from authenticated identity
+    const courseOrgId = (course as any).organizationId as string | null;
     const isAuthorizedAdmin = Boolean(
       user &&
         isAdminRole(user.role) &&
-        (user.role === 'SUPER_ADMIN' || validateTenantOwnership((course as any).organizationId, user))
+        isStrictTenantMatch(courseOrgId, user)
     );
     const isAuthorizedReviewer = Boolean(
       user &&
         (user.role === 'REVIEWER' || user.role === 'AUDITOR') &&
-        validateTenantOwnership((course as any).organizationId, user) &&
+        (courseOrgId ? isStrictTenantMatch(courseOrgId, user) : (course as any).reviewedById === user.id) &&
         (!(course as any).reviewedById ||
           (course as any).reviewedById === user.id ||
           course.status === 'IN_REVIEW' ||

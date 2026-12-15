@@ -8,7 +8,7 @@ Production deployments **fail closed** if required cryptographic secrets are mis
 | --- | --- | --- |
 | `JWT_SECRET` | Signs & verifies LMS/Sales/Reviewer session JWTs and Google OAuth state tokens (`HS256`). | Required in production (`>= 32` bytes random entropy). |
 | `MEDIA_SIGNING_SECRET` | Independent HMAC-SHA256 key for short-lived `st_token` protected media URLs (`/uploads/videos/*`). | Required in production (`>= 32` bytes random entropy, distinct from `JWT_SECRET`). |
-| `ENCRYPTION_SECRET` | AES-256-GCM key derivation for stored credentials (falls back to `JWT_SECRET` if unset). | Recommended independent key in production. |
+| `ENCRYPTION_SECRET` | Independent AES-256-GCM key derivation for stored credentials (does not fall back to `JWT_SECRET`). | Required in production (`>= 32` bytes random entropy, distinct from `JWT_SECRET` and `MEDIA_SIGNING_SECRET`). |
 | `ENCRYPTION_SECRET_PREVIOUS` | Optional previous key used only during `ENCRYPTION_SECRET` key rotation to decrypt older ciphertexts. | Optional, temporary during rotation. |
 
 ## Generating High-Entropy Secrets

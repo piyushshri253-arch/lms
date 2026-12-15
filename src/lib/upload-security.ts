@@ -1,6 +1,63 @@
-import { NextResponse } from 'next/server';
-import { AuthSessionUser, getCurrentUser, isAdminRole, validateTenantOwnership } from '@/lib/auth';
+import { NextRequest, NextResponse } from 'next/server';
+import { AuthSessionUser, getCurrentUser, isAdminRole } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+
+export class PayloadTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+/**
+ * Parses multipart/form-data with a hard byte limit enforced both via Content-Length
+ * and via a streaming byte counter when Content-Length is absent (chunked transfer).
+ */
+export async function parseFormDataWithLimit(
+  req: NextRequest,
+  maxBytes: number
+): Promise<FormData> {
+  const rawContentLength = Number(req.headers.get('content-length') || 0);
+  if (rawContentLength > maxBytes) {
+    throw new PayloadTooLargeError(`Request payload exceeds maximum limit of ${maxBytes} bytes.`);
+  }
+  if (!req.body) {
+    return req.formData();
+  }
+
+  let received = 0;
+  const reader = req.body.getReader();
+  const boundedStream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        controller.close();
+        return;
+      }
+      received += value.byteLength;
+      if (received > maxBytes) {
+        await reader.cancel().catch(() => {});
+        controller.error(
+          new PayloadTooLargeError(`Streamed request body exceeds maximum limit of ${maxBytes} bytes.`)
+        );
+        return;
+      }
+      controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    }
+  });
+
+  const boundedReq = new Request(req.url, {
+    method: req.method,
+    headers: req.headers,
+    body: boundedStream,
+    // @ts-expect-error Node fetch Request requires duplex for ReadableStream body
+    duplex: 'half'
+  });
+  return boundedReq.formData();
+}
 
 export const AUTHORIZED_UPLOAD_ROLES = [
   'INSTRUCTOR',
@@ -38,7 +95,7 @@ export function isStrictTenantMatch(
   user: AuthSessionUser
 ): boolean {
   if (user.role === 'SUPER_ADMIN') return true;
-  if (!targetOrgId) return true;
+  if (!targetOrgId) return false;
   return Boolean(user.organizationId && user.organizationId === targetOrgId);
 }
 
@@ -47,10 +104,12 @@ export function canManageCourse(
   course: { instructorId: string; organizationId: string | null }
 ): boolean {
   if (user.role === 'SUPER_ADMIN') return true;
-  if (!isStrictTenantMatch(course.organizationId, user)) return false;
-  if (isAdminRole(user.role)) return true;
   if (user.role === 'INSTRUCTOR') {
-    return course.instructorId === user.id;
+    if (course.instructorId !== user.id) return false;
+    return !course.organizationId || Boolean(user.organizationId && user.organizationId === course.organizationId);
+  }
+  if (isAdminRole(user.role)) {
+    return isStrictTenantMatch(course.organizationId, user);
   }
   return false;
 }

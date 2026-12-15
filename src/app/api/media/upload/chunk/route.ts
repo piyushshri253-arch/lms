@@ -4,7 +4,9 @@ import {
   requireUploadAuth,
   verifyTargetCourseAndLesson,
   validateUploadedFileContent,
-  isStrictTenantMatch
+  isStrictTenantMatch,
+  parseFormDataWithLimit,
+  PayloadTooLargeError
 } from '@/lib/upload-security';
 import { prisma } from '@/lib/prisma';
 import { ensureVideoUploadDir } from '@/lib/mediaStorage';
@@ -100,15 +102,18 @@ export async function POST(req: NextRequest) {
     if (auth.error) return auth.error;
     const user = auth.user;
 
-    const rawContentLength = Number(req.headers.get('content-length') || 0);
-    if (rawContentLength > MAX_CHUNK_BYTES + 1024 * 1024) {
-      return NextResponse.json(
-        { error: `Request exceeds maximum chunk payload limit of ${MAX_CHUNK_BYTES / (1024 * 1024)} MB.` },
-        { status: 413 }
-      );
+    let formData: FormData;
+    try {
+      formData = await parseFormDataWithLimit(req, MAX_CHUNK_BYTES + 1024 * 1024);
+    } catch (err: any) {
+      if (err instanceof PayloadTooLargeError) {
+        return NextResponse.json(
+          { error: `Request exceeds maximum chunk payload limit of ${MAX_CHUNK_BYTES / (1024 * 1024)} MB.` },
+          { status: 413 }
+        );
+      }
+      throw err;
     }
-
-    const formData = await req.formData();
     const chunkFile = formData.get('chunk') as File | null;
     const uploadId = ((formData.get('uploadId') as string) || '').replace(/[^a-zA-Z0-9_\-]/g, '');
     const rawChunkIndex = formData.get('chunkIndex') as string | null;

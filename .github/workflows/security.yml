@@ -1,0 +1,40 @@
+name: Security Regression & Build
+
+on:
+  push:
+    branches: [analyse-lms-code, main]
+  pull_request:
+    branches: [analyse-lms-code, main]
+
+jobs:
+  security-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Run security regression suite
+        run: npm run test:security
+
+      - name: Run typecheck & lint on security modules
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/secrets.ts src/lib/seo-rbac.ts src/lib/upload-security.ts tests/security-closure.test.ts
+
+      - name: Run production build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          JWT_SECRET: ci-build-placeholder-jwt-secret-minimum-32-bytes-01
+          MEDIA_SIGNING_SECRET: ci-build-placeholder-media-secret-minimum-32-bytes-02
+          ENCRYPTION_SECRET: ci-build-placeholder-enc-secret-minimum-32-bytes-03

@@ -1,43 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, verifyPassword, getCurrentUser, isAdminRole, AuthSessionUser } from '@/lib/auth';
+import { hashPassword, verifyPassword, getCurrentUser, AuthSessionUser } from '@/lib/auth';
+import {
+  SEO_ROLES,
+  SEO_MANAGER_ALLOWED_ROLES,
+  hasSeoReadAccess,
+  hasSeoManagerAccess,
+  canManageTargetSpecialist
+} from '@/lib/seo-rbac';
 
 const SETTING_ASSIGNMENTS_KEY = 'seo_team_assignments';
-const SEO_ROLES = ['SEO_SPECIALIST', 'SEO_MANAGER', 'SEO'];
-const SEO_MANAGER_ALLOWED_ROLES = ['SUPER_ADMIN', 'ADMIN', 'LMS_ADMIN', 'SALES_ADMIN', 'SEO_MANAGER'];
-
-function hasSeoReadAccess(user: AuthSessionUser): boolean {
-  return isAdminRole(user.role) || SEO_ROLES.includes(user.role);
-}
-
-function hasSeoManagerAccess(user: AuthSessionUser): boolean {
-  if (user.role === 'SUPER_ADMIN' || user.role === 'SEO_MANAGER') {
-    return true;
-  }
-  if (isAdminRole(user.role)) {
-    return Boolean(
-      user.permissions?.includes('ALL') ||
-      user.permissions?.includes('seo.manage') ||
-      user.permissions?.includes('admin.manage')
-    );
-  }
-  return false;
-}
-
-function canManageTargetSpecialist(actor: AuthSessionUser, targetRole: string): boolean {
-  // Never allow modifying Super Admins or unrelated non-SEO platform users through this endpoint
-  if (targetRole === 'SUPER_ADMIN' || !SEO_ROLES.includes(targetRole)) {
-    return false;
-  }
-  if (actor.role === 'SUPER_ADMIN') return true;
-  if (isAdminRole(actor.role)) {
-    return hasSeoManagerAccess(actor);
-  }
-  if (actor.role === 'SEO_MANAGER') {
-    return targetRole === 'SEO_SPECIALIST' || targetRole === 'SEO';
-  }
-  return false;
-}
 
 async function recordSeoAuditLog(
   actor: AuthSessionUser,

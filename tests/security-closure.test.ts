@@ -30,7 +30,15 @@ import {
   isStrictTenantMatch,
   canManageCourse,
   validateUploadedFileContent,
+  parseFormDataWithLimit,
+  PayloadTooLargeError,
 } from '../src/lib/upload-security';
+import {
+  hasSeoReadAccess,
+  hasSeoManagerAccess,
+  canManageTargetSpecialist,
+} from '../src/lib/seo-rbac';
+import { NextRequest } from 'next/server';
 
 async function run() {
   console.log('=== Running MTL-SEC-001..004 Security Regression Suite ===');
@@ -72,9 +80,11 @@ async function run() {
   process.env.ENCRYPTION_SECRET = 'short-enc-key';
   assert.throws(() => getEncryptionSecret(), /at least 32 bytes/);
 
-  // ENCRYPTION_SECRET identical to JWT_SECRET fails closed
+  // ENCRYPTION_SECRET identical to JWT_SECRET or MEDIA_SIGNING_SECRET fails closed
   process.env.ENCRYPTION_SECRET = process.env.JWT_SECRET;
-  assert.throws(() => getEncryptionSecret(), /distinct from JWT_SECRET/);
+  assert.throws(() => getEncryptionSecret(), /distinct from JWT_SECRET and MEDIA_SIGNING_SECRET/);
+  process.env.ENCRYPTION_SECRET = process.env.MEDIA_SIGNING_SECRET;
+  assert.throws(() => getEncryptionSecret(), /distinct from JWT_SECRET and MEDIA_SIGNING_SECRET/);
 
   // Valid independent ENCRYPTION_SECRET
   process.env.ENCRYPTION_SECRET = 'enc-v1-high-entropy-aabbccddeeff00112233445566';
@@ -159,10 +169,36 @@ async function run() {
   const orgAdminB = { id: 'adm-2', name: 'Org B Admin', email: 'b@x.com', role: 'ADMIN' as const, organizationId: 'org-b' };
   const superAdmin = { id: 'sa-1', name: 'Super Admin', email: 'sa@x.com', role: 'SUPER_ADMIN' as const, organizationId: null };
 
+  const ownerInstructor = { id: 'inst-1', name: 'Owner Instructor', email: 'inst@x.com', role: 'INSTRUCTOR' as const, organizationId: null };
+
   assert.strictEqual(isStrictTenantMatch('org-a', orglessAdmin), false);
   assert.strictEqual(isStrictTenantMatch('org-a', orgAdminB), false);
+  assert.strictEqual(isStrictTenantMatch(null, orglessAdmin), false);
+  assert.strictEqual(isStrictTenantMatch(null, orgAdminB), false);
   assert.strictEqual(isStrictTenantMatch('org-a', superAdmin), true);
+  assert.strictEqual(isStrictTenantMatch(null, superAdmin), true);
   assert.strictEqual(canManageCourse(orglessAdmin, { instructorId: 'inst-1', organizationId: 'org-a' }), false);
+  assert.strictEqual(canManageCourse(orgAdminB, { instructorId: 'inst-1', organizationId: null }), false);
+  assert.strictEqual(canManageCourse(ownerInstructor, { instructorId: 'inst-1', organizationId: null }), true);
+
+  // Streaming size limit enforcement even when Content-Length header is omitted
+  const oversizedStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(600 * 1024));
+      controller.enqueue(new Uint8Array(600 * 1024));
+      controller.close();
+    },
+  });
+  const chunkedReq = new NextRequest('http://localhost/api/media/upload/chunk', {
+    method: 'POST',
+    headers: { 'content-type': 'multipart/form-data; boundary=---test' },
+    body: oversizedStream,
+    duplex: 'half',
+  });
+  await assert.rejects(
+    () => parseFormDataWithLimit(chunkedReq, 1024 * 1024),
+    (err: unknown) => err instanceof PayloadTooLargeError
+  );
 
   // Magic-byte validation checks
   assert.strictEqual(validateUploadedFileContent(Buffer.from('MZ\x90\x00evil'), '.mp4', 'video/mp4').valid, false);
@@ -174,9 +210,45 @@ async function run() {
   assert.strictEqual(validateUploadedFileContent(Buffer.from('Rar!\x1a\x07\x00'), '.rar').valid, true);
   assert.strictEqual(validateUploadedFileContent(Buffer.from('OggS\x00\x02'), '.ogg').valid, true);
 
-  console.log('[PASS] MTL-SEC-002.1: Strict tenant isolation blocks orgless ADMIN and cross-org ADMIN on org-scoped courses.');
-  console.log('[PASS] MTL-SEC-002.2: Magic-byte validation blocks disguised executables, SVG XSS, and invalid signatures.');
-  console.log('[PASS] MTL-SEC-002.3: Magic-byte validation accepts valid MP3/ID3, OLE DOC, RAR, and OGG signatures.');
+  console.log('[PASS] MTL-SEC-002.1: Strict tenant isolation blocks orgless/cross-org ADMIN on org-scoped and null-org courses.');
+  console.log('[PASS] MTL-SEC-002.2: Streaming upload limit enforces 413 even when Content-Length is absent.');
+  console.log('[PASS] MTL-SEC-002.3: Magic-byte validation blocks disguised executables, SVG XSS, and invalid signatures.');
+  console.log('[PASS] MTL-SEC-002.4: Magic-byte validation accepts valid MP3/ID3, OLE DOC, RAR, and OGG signatures.');
+
+  // -----------------------------------------------------------------------
+  // MTL-SEC-003: SEO Role-Permission Matrix
+  // -----------------------------------------------------------------------
+  const seoSpec = { id: 'seo-1', name: 'SEO Spec', email: 's@x.com', role: 'SEO_SPECIALIST' as const, permissions: [] };
+  const seoMgr = { id: 'seo-2', name: 'SEO Mgr', email: 'm@x.com', role: 'SEO_MANAGER' as const, permissions: [] };
+  const adminNoSeo = { id: 'adm-3', name: 'Admin No SEO', email: 'a3@x.com', role: 'ADMIN' as const, permissions: ['courses.view'] };
+  const adminWithSeo = { id: 'adm-4', name: 'Admin SEO', email: 'a4@x.com', role: 'ADMIN' as const, permissions: ['seo.manage'] };
+
+  assert.strictEqual(hasSeoReadAccess(seoSpec), true);
+  assert.strictEqual(hasSeoManagerAccess(seoSpec), false);
+  assert.strictEqual(canManageTargetSpecialist(seoSpec, 'SEO_SPECIALIST'), false);
+
+  assert.strictEqual(hasSeoManagerAccess(seoMgr), true);
+  assert.strictEqual(canManageTargetSpecialist(seoMgr, 'SEO_SPECIALIST'), true);
+  assert.strictEqual(canManageTargetSpecialist(seoMgr, 'SEO_MANAGER'), false);
+  assert.strictEqual(canManageTargetSpecialist(seoMgr, 'ADMIN'), false);
+  assert.strictEqual(canManageTargetSpecialist(seoMgr, 'SUPER_ADMIN'), false);
+  assert.strictEqual(canManageTargetSpecialist(seoMgr, 'STUDENT'), false);
+
+  assert.strictEqual(hasSeoManagerAccess(adminNoSeo), false);
+  assert.strictEqual(canManageTargetSpecialist(adminNoSeo, 'SEO_SPECIALIST'), false);
+
+  assert.strictEqual(hasSeoManagerAccess(adminWithSeo), true);
+  assert.strictEqual(canManageTargetSpecialist(adminWithSeo, 'SEO_SPECIALIST'), true);
+  assert.strictEqual(canManageTargetSpecialist(adminWithSeo, 'SUPER_ADMIN'), false);
+  assert.strictEqual(canManageTargetSpecialist(adminWithSeo, 'INSTRUCTOR'), false);
+
+  assert.strictEqual(hasSeoManagerAccess(superAdmin), true);
+  assert.strictEqual(canManageTargetSpecialist(superAdmin, 'SEO_SPECIALIST'), true);
+  assert.strictEqual(canManageTargetSpecialist(superAdmin, 'SEO_MANAGER'), true);
+  assert.strictEqual(canManageTargetSpecialist(superAdmin, 'STUDENT'), false);
+  assert.strictEqual(canManageTargetSpecialist(superAdmin, 'INSTRUCTOR'), false);
+
+  console.log('[PASS] MTL-SEC-003.1: SEO role-permission matrix (SEO_SPECIALIST, SEO_MANAGER, ADMIN, SUPER_ADMIN) verified.');
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

@@ -3,28 +3,36 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { prisma } from '@/lib/prisma';
-import { getCurrentUser, getReviewerCurrentUser, isAdminRole, validateTenantOwnership } from '@/lib/auth';
-import { verifySignedMediaToken } from '@/lib/content-security';
+import { getCurrentUser, getReviewerCurrentUser, isAdminRole } from '@/lib/auth';
+import { verifySignedMediaToken, getCourseSecurityPolicy } from '@/lib/content-security';
+import { isStrictTenantMatch } from '@/lib/upload-security';
 
 const PUBLIC_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico']);
 
-function inferExpectedMediaType(ext: string, queryType?: string | null): 'VIDEO' | 'PDF' | 'DOWNLOAD' {
-  const normalizedQuery = queryType?.toUpperCase();
-  if (normalizedQuery === 'VIDEO' || normalizedQuery === 'PDF' || normalizedQuery === 'DOWNLOAD') {
-    return normalizedQuery;
+function extractExactResourceBasenames(resourcesJson: string | null | undefined, pdfOnly = false): string[] {
+  if (!resourcesJson) return [];
+  try {
+    const parsed = JSON.parse(resourcesJson);
+    const urls: string[] = [];
+    const list = Array.isArray(parsed)
+      ? parsed
+      : [
+          ...(Array.isArray(parsed?.resourcesList) ? parsed.resourcesList : []),
+          ...(Array.isArray(parsed?.subLessons) ? parsed.subLessons : [])
+        ];
+    for (const item of list) {
+      if (item && typeof item.url === 'string' && item.url.trim()) {
+        if (pdfOnly && item.type && String(item.type).toUpperCase() !== 'PDF') continue;
+        urls.push(path.basename(item.url.split('?')[0].split('#')[0].trim()));
+      }
+      if (!pdfOnly && item && typeof item.pdfUrl === 'string' && item.pdfUrl.trim()) {
+        urls.push(path.basename(item.pdfUrl.split('?')[0].split('#')[0].trim()));
+      }
+    }
+    return urls;
+  } catch {
+    return [];
   }
-  if (ext === '.pdf') return 'PDF';
-  if (['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.3gp', '.avi', '.ogg', '.wmv', '.flv', '.ts', '.m3u8', '.mp3', '.wav', '.aac', '.m4a'].includes(ext)) {
-    return 'VIDEO';
-  }
-  return 'DOWNLOAD';
-}
-
-function isStrictTenantMatch(courseOrgId: string | null | undefined, user: any): boolean {
-  if (!user) return false;
-  if (user.role === 'SUPER_ADMIN') return true;
-  if (!courseOrgId) return true;
-  return Boolean(user.organizationId && user.organizationId === courseOrgId);
 }
 
 function isUserAuthorizedForCourse(
@@ -33,14 +41,18 @@ function isUserAuthorizedForCourse(
 ): boolean {
   if (!user) return false;
   if (user.role === 'SUPER_ADMIN') return true;
-  if (!isStrictTenantMatch(course.organizationId, user)) return false;
-  if (isAdminRole(user.role)) {
-    return true;
-  }
   if (user.role === 'INSTRUCTOR') {
-    return course.instructorId === user.id;
+    if (course.instructorId !== user.id) return false;
+    return !course.organizationId || Boolean(user.organizationId && user.organizationId === course.organizationId);
+  }
+  if (isAdminRole(user.role)) {
+    return isStrictTenantMatch(course.organizationId, user);
   }
   if (user.role === 'REVIEWER' || user.role === 'AUDITOR') {
+    const tenantOk = course.organizationId
+      ? isStrictTenantMatch(course.organizationId, user)
+      : course.reviewedById === user.id;
+    if (!tenantOk) return false;
     return (
       !course.reviewedById ||
       course.reviewedById === user.id ||
@@ -135,11 +147,11 @@ async function authorizeMediaRequest(
       }
       if (tokenMediaType === 'PDF') {
         if (lesson.pdfUrl && path.basename(lesson.pdfUrl.split('?')[0]) === safeFilename) return true;
-        return Boolean(lesson.resources && lesson.resources.includes(safeFilename) && ext === '.pdf');
+        return extractExactResourceBasenames(lesson.resources, true).includes(safeFilename) && ext === '.pdf';
       }
       if (tokenMediaType === 'DOWNLOAD') {
         if (lesson.fileUrl && path.basename(lesson.fileUrl.split('?')[0]) === safeFilename) return true;
-        return Boolean(lesson.resources && lesson.resources.includes(safeFilename));
+        return extractExactResourceBasenames(lesson.resources, false).includes(safeFilename);
       }
       return false;
     })();
@@ -178,6 +190,11 @@ async function authorizeMediaRequest(
       select: {
         id: true,
         isFree: true,
+        allowDownload: true,
+        videoUrl: true,
+        pdfUrl: true,
+        fileUrl: true,
+        resources: true,
         section: {
           select: {
             course: {
@@ -224,14 +241,37 @@ async function authorizeMediaRequest(
     return { error: null, isProtected: true, allowDownload: true };
   }
 
+  const isExplicitDownload = dlParam === '1' || dlParam === 'true';
+
+  // Filter linkedLessons to exact filename matches (no partial substring false positives)
+  const exactLinkedLessons = linkedLessons.filter((l) => {
+    const directUrls = [l.videoUrl, l.pdfUrl, l.fileUrl]
+      .filter(Boolean)
+      .map((u) => path.basename(String(u).split('?')[0].split('#')[0].trim()));
+    if (directUrls.includes(safeFilename)) return true;
+    return extractExactResourceBasenames(l.resources, false).includes(safeFilename);
+  });
+
   // Check course-specific authorization across linked lessons
-  for (const l of linkedLessons) {
+  for (const l of exactLinkedLessons) {
     const course = l.section.course;
+    const enforceDownloadCheck = async (canDownload: boolean) => {
+      if (isExplicitDownload && !canDownload) {
+        return {
+          error: NextResponse.json({ error: 'Download is not permitted for this media.' }, { status: 403 }),
+          isProtected: true
+        };
+      }
+      return { error: null, isProtected: true, allowDownload: canDownload };
+    };
+
     if (l.isFree && course.status === 'PUBLISHED') {
-      return { error: null, isProtected: true, allowDownload: false };
+      const policy = await getCourseSecurityPolicy(course.id);
+      const canDownload = Boolean(l.allowDownload && (ext === '.pdf' ? policy.allowPdfDownload : policy.allowVideoDownload));
+      return enforceDownloadCheck(canDownload);
     }
     if (isUserAuthorizedForCourse(user, course)) {
-      return { error: null, isProtected: true, allowDownload: true };
+      return enforceDownloadCheck(true);
     }
     if (user.role === 'STUDENT') {
       const [enrollment, entitlement] = await Promise.all([
@@ -255,7 +295,9 @@ async function authorizeMediaRequest(
       }
       const hasEntitlement = entitlement && entitlement.status === 'ACTIVE' && (!entitlement.expiresAt || new Date(entitlement.expiresAt) > now);
       if (hasEnrollment || hasEntitlement) {
-        return { error: null, isProtected: true, allowDownload: false };
+        const policy = await getCourseSecurityPolicy(course.id);
+        const canDownload = Boolean(l.allowDownload && (ext === '.pdf' ? policy.allowPdfDownload : policy.allowVideoDownload));
+        return enforceDownloadCheck(canDownload);
       }
     }
   }

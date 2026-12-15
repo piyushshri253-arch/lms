@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   requireUploadAuth,
   verifyTargetCourseAndLesson,
-  validateUploadedFileContent
+  validateUploadedFileContent,
+  parseFormDataWithLimit,
+  PayloadTooLargeError
 } from '@/lib/upload-security';
 
 export const dynamic = 'force-dynamic';
@@ -89,14 +91,18 @@ export async function POST(req: NextRequest) {
 
     // Check if multipart form data (direct file upload from PC / Mobile Phone)
     if (contentType.includes('multipart/form-data')) {
-      const rawContentLength = Number(req.headers.get('content-length') || 0);
-      if (rawContentLength > MAX_VIDEO_SIZE_BYTES + 2 * 1024 * 1024) {
-        return NextResponse.json(
-          { error: 'Request payload exceeds maximum 500MB upload limit.' },
-          { status: 413 }
-        );
+      let formData: FormData;
+      try {
+        formData = await parseFormDataWithLimit(req, MAX_VIDEO_SIZE_BYTES + 2 * 1024 * 1024);
+      } catch (err: any) {
+        if (err instanceof PayloadTooLargeError) {
+          return NextResponse.json(
+            { error: 'Request payload exceeds maximum 500MB upload limit.' },
+            { status: 413 }
+          );
+        }
+        throw err;
       }
-      const formData = await req.formData();
       const file = formData.get('file') as File | null;
       const rawLessonId = formData.get('lessonId') as string | null;
       const rawCourseId = formData.get('courseId') as string | null;
