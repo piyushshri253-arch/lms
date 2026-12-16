@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notification';
 import { sendTaskAssignedEmail } from '@/lib/email';
+import { requireSeoRead, requireSeoManage, hasSeoManagerAccess } from '@/lib/seo-rbac';
 
 const SETTING_ASSIGNMENTS_KEY = 'seo_team_assignments';
 
@@ -47,6 +48,10 @@ export interface SeoTaskAssignment {
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const actor = auth.actor;
+
     let assignments: SeoTaskAssignment[] = [];
     const row = await prisma.platformSetting.findUnique({
       where: { key: SETTING_ASSIGNMENTS_KEY }
@@ -173,6 +178,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireSeoManage();
+    if (auth.error) return auth.error;
+
     const body = await req.json();
 
     const row = await prisma.platformSetting.findUnique({
@@ -445,6 +453,10 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const actor = auth.actor;
+
     const body = await req.json();
     const {
       assignmentId,
@@ -484,6 +496,19 @@ export async function PUT(req: NextRequest) {
     }
 
     const prev = currentList[targetIdx];
+    const isManager = hasSeoManagerAccess(actor);
+    if (!isManager && prev.specialistId !== actor.id && prev.specialistEmail !== actor.email) {
+      return NextResponse.json(
+        { error: 'Forbidden: You can only update your own assigned SEO tasks.' },
+        { status: 403 }
+      );
+    }
+    if (!isManager && specialistId && specialistId !== prev.specialistId) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only SEO Managers can reassign tasks.' },
+        { status: 403 }
+      );
+    }
 
     const updatedAssignment: SeoTaskAssignment = {
       ...prev,
@@ -588,6 +613,9 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await requireSeoManage();
+    if (auth.error) return auth.error;
+
     const { searchParams } = new URL(req.url);
     const assignmentId = searchParams.get('assignmentId');
 

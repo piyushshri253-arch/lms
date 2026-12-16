@@ -38,6 +38,7 @@ import {
   hasSeoManagerAccess,
   canManageTargetSpecialist,
 } from '../src/lib/seo-rbac';
+import { ALLOWED_PUBLIC_SIGNUP_ROLES } from '../src/lib/signup-finalizer';
 import { NextRequest } from 'next/server';
 
 async function run() {
@@ -261,6 +262,29 @@ async function run() {
   assert.strictEqual(canManageTargetSpecialist(superAdmin, 'INSTRUCTOR'), false);
 
   console.log('[PASS] MTL-SEC-003.1: SEO role-permission matrix (SEO_SPECIALIST, SEO_MANAGER, ADMIN, SUPER_ADMIN) verified.');
+
+  // -----------------------------------------------------------------------
+  // MTL-SEC-006 & MTL-SEC-007: Least-Privilege SEO Guards & Signup Allowlist
+  // -----------------------------------------------------------------------
+  const studentActor = { id: 'stu-1', name: 'Student', email: 'st@x.com', role: 'STUDENT' as const, permissions: [] };
+  const adminWithSeoView = { id: 'adm-5', name: 'Admin View', email: 'a5@x.com', role: 'ADMIN' as const, permissions: ['seo.view'] };
+
+  assert.strictEqual(hasSeoReadAccess(studentActor), false);
+  assert.strictEqual(hasSeoReadAccess(adminNoSeo), false);
+  assert.strictEqual(hasSeoReadAccess(adminWithSeoView), true);
+  assert.strictEqual(hasSeoManagerAccess(adminWithSeoView), false);
+  assert.strictEqual(hasSeoManagerAccess(seoSpec), false);
+  assert.strictEqual(hasSeoManagerAccess(seoMgr), true);
+
+  assert.strictEqual(ALLOWED_PUBLIC_SIGNUP_ROLES.has('STUDENT'), true);
+  assert.strictEqual(ALLOWED_PUBLIC_SIGNUP_ROLES.has('INSTRUCTOR'), true);
+  assert.strictEqual(ALLOWED_PUBLIC_SIGNUP_ROLES.has('REVIEWER'), true);
+  for (const disallowed of ['SEO_MANAGER', 'SEO_SPECIALIST', 'SEO', 'ADMIN', 'SUPER_ADMIN', 'LMS_ADMIN', 'UNKNOWN']) {
+    assert.strictEqual(ALLOWED_PUBLIC_SIGNUP_ROLES.has(disallowed as never), false);
+  }
+
+  console.log('[PASS] MTL-SEC-006.1: SEO API least-privilege read/manage guards verified.');
+  console.log('[PASS] MTL-SEC-007.1: Public signup strict role allowlist rejects SEO, Admin, and unknown roles.');
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

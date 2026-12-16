@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
     // 1. Determine Registration Mode:
     // - If called from Student /register (rawRole omitted or 'STUDENT'), preserve 100% original Student signup behavior!
     // - If called from Partner / Instructor / Auditor signup (rawRole is 'INSTRUCTOR', 'REVIEWER', or 'AUDITOR'), enforce Instructor/Auditor rules!
+    const ALLOWED_SIGNUP_ROLES = new Set(['STUDENT', 'INSTRUCTOR', 'REVIEWER']);
     const requestedRole = String(rawRole || 'STUDENT').trim().toUpperCase();
     const normalizedRole =
       requestedRole === 'AUDITOR' || requestedRole === 'REVIEWER'
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
         ? 'INSTRUCTOR'
         : requestedRole;
 
-    if (['SUPER_ADMIN', 'ADMIN', 'LMS_ADMIN', 'SALES_ADMIN'].includes(normalizedRole)) {
+    if (!ALLOWED_SIGNUP_ROLES.has(normalizedRole)) {
       return NextResponse.json(
         {
           error: `Self-registration as ${normalizedRole} is prohibited.`

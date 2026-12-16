@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notification';
+import { requireSeoRead } from '@/lib/seo-rbac';
 
 const SETTING_QUERIES_KEY = 'seo_team_queries';
 
@@ -32,6 +33,9 @@ export interface SeoTeamQuery {
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+
     let queries: SeoTeamQuery[] = [];
     const row = await prisma.platformSetting.findUnique({
       where: { key: SETTING_QUERIES_KEY }
@@ -124,6 +128,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+
     const body = await req.json();
     const { action } = body;
 

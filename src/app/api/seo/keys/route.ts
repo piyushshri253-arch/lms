@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireSeoManage } from '@/lib/seo-rbac';
 
 export async function GET() {
   try {
+    const auth = await requireSeoManage();
+    if (auth.error) return auth.error;
     const keys = await prisma.platformSetting.findMany({
       where: {
         key: {
@@ -45,6 +48,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireSeoManage();
+    if (auth.error) return auth.error;
+
     const body = await req.json();
     let {
       searchConsoleSiteUrl,

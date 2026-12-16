@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireSeoRead } from '@/lib/seo-rbac';
 
 export async function POST(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
     let body: any = {};
     try {
       body = await req.json();

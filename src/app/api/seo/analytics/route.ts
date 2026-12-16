@@ -1,9 +1,12 @@
 import { getGoogleServiceAccountToken, fetchLiveSearchConsoleAnalytics, fetchLiveSearchConsoleQueries, fetchLiveSearchConsolePages } from '@/lib/google-search-console';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireSeoRead } from '@/lib/seo-rbac';
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
     const { searchParams } = new URL(req.url);
     const rawRange = (searchParams.get('range') || '90D').toUpperCase();
     const range = rawRange === '28D' ? '30D' : rawRange === '3M' ? '90D' : rawRange === '12M' ? '1Y' : rawRange;

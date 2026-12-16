@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getCurrentUser } from '@/lib/auth';
+import { requireSeoRead, hasSeoManagerAccess } from '@/lib/seo-rbac';
 import {
   getCourseSeoWorkflow,
   transitionSeoWorkflow,
@@ -10,6 +10,9 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+
     const { searchParams } = new URL(req.url);
     const courseId = searchParams.get('courseId');
 
@@ -26,15 +29,22 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getCurrentUser();
-    const actor = user || {
-      id: 'seo_manager_system',
-      name: 'SEO Manager',
-      role: 'SEO_MANAGER'
-    };
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const actor = auth.actor;
 
     const body = await req.json();
     const { action, courseId, specialistId, notes } = body;
+
+    if (
+      (action === 'ASSIGN' || action === 'APPROVE' || action === 'REQUEST_CHANGES') &&
+      !hasSeoManagerAccess(actor)
+    ) {
+      return NextResponse.json(
+        { error: 'Forbidden: SEO Manager or authorized SEO Administrator permission required for this action.' },
+        { status: 403 }
+      );
+    }
 
     if (!courseId) {
       return NextResponse.json({ error: 'courseId is required' }, { status: 400 });

@@ -95,6 +95,8 @@ const INSTRUCTOR_REVIEW_CONFIRMATION_HTML = `
   </div>
 `;
 
+export const ALLOWED_PUBLIC_SIGNUP_ROLES = new Set<UserRole>(['STUDENT', 'INSTRUCTOR', 'REVIEWER']);
+
 export async function finalizeVerifiedSignup({
   userData,
   verificationMethod,
@@ -103,10 +105,48 @@ export async function finalizeVerifiedSignup({
   sendInstructorConfirmationEmail = true
 }: FinalizeSignupOptions) {
   const normalizedEmail = userData.email.toLowerCase().trim();
-  const userRole = (userData.role as UserRole) || 'STUDENT';
-  const perms = userData.permissions
-    ? userData.permissions
-    : JSON.stringify(DEFAULT_ROLE_PERMISSIONS[userRole] || []);
+  const requestedRole = String(userData.role || 'STUDENT').trim().toUpperCase() as UserRole;
+  if (!ALLOWED_PUBLIC_SIGNUP_ROLES.has(requestedRole)) {
+    throw new Error(`Forbidden: Self-registration as role "${requestedRole}" is not allowed.`);
+  }
+  const userRole: UserRole = requestedRole;
+  // Never trust client-supplied permissions on public signup
+  const perms = JSON.stringify(DEFAULT_ROLE_PERMISSIONS[userRole] || []);
+
+  // Atomically claim single-use invitation token before creating a REVIEWER user
+  let claimedInviteLockKey: string | null = null;
+  if (userRole === 'REVIEWER') {
+    if (!userData.inviteToken) {
+      throw new Error('Forbidden: Valid invitation token is required for Reviewer registration.');
+    }
+    const inviteKey = `auditor_invite_${userData.inviteToken}`;
+    const inviteRow = await prisma.platformSetting.findUnique({ where: { key: inviteKey } });
+    if (!inviteRow) {
+      throw new Error('Invalid or missing Auditor invitation token.');
+    }
+    const parsedInvite = JSON.parse(inviteRow.value);
+    if (parsedInvite.used) {
+      throw new Error('This invitation token has already been used.');
+    }
+    if (parsedInvite.expiresAt && Date.now() > new Date(parsedInvite.expiresAt).getTime()) {
+      throw new Error('This invitation token has expired.');
+    }
+    if (parsedInvite.role && !['REVIEWER', 'AUDITOR'].includes(String(parsedInvite.role).toUpperCase())) {
+      throw new Error('Invitation role mismatch.');
+    }
+    const lockKey = `auditor_invite_consumed_${userData.inviteToken}`;
+    try {
+      await prisma.platformSetting.create({
+        data: { key: lockKey, value: JSON.stringify({ email: normalizedEmail, claimedAt: new Date().toISOString() }) }
+      });
+      claimedInviteLockKey = lockKey;
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new Error('This invitation token has already been used.');
+      }
+      throw err;
+    }
+  }
 
   // Clean up any stale unverified row for this specific role if one existed
   const existingCheck = await prisma.user.findFirst({
@@ -117,6 +157,7 @@ export async function finalizeVerifiedSignup({
   }
 
   let updatedUser: any = null;
+  try {
   if (existingCheck && existingCheck.emailVerified) {
     updatedUser = await prisma.user.findUnique({
       where: { id: existingCheck.id },
@@ -187,6 +228,12 @@ export async function finalizeVerifiedSignup({
       },
       include: { organization: true }
     });
+  }
+  } catch (createErr) {
+    if (claimedInviteLockKey) {
+      await prisma.platformSetting.delete({ where: { key: claimedInviteLockKey } }).catch(() => {});
+    }
+    throw createErr;
   }
 
   // Persist Instructor Application & Resume payload for Auditor Review & Interview

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { requireSeoRead } from '@/lib/seo-rbac';
 
 interface CourseAdsMeta {
   googleAds: {
@@ -117,6 +118,9 @@ function generateDefaultAdsData(courseId: string, title: string, index: number, 
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+
     const { searchParams } = new URL(req.url);
     const search = searchParams.get('search')?.toLowerCase() || '';
     const statusFilter = searchParams.get('filter') || 'ALL'; // ALL, COMPLETED, PENDING, ACTIVE_ADS
