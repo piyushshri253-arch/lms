@@ -49,62 +49,7 @@ export async function POST(req: NextRequest) {
       targetUrl = `https://morenateach.com${targetUrl.startsWith('/') ? '' : '/'}${targetUrl}`;
     }
 
-    // -------------------------------------------------------------
-    // ACTION 1: REQUEST INDEXING (Submit Sitemap Ping & Record Attempt Honestly)
-    // -------------------------------------------------------------
-    if (action === 'REQUEST_INDEXING') {
-      const cleanKey = `seo_index_request_${encodeURIComponent(targetUrl).slice(0, 100)}`;
-      const now = new Date().toISOString();
-
-      let pingOk = false;
-      let pingStatus: number | null = null;
-      let pingError: string | null = null;
-      try {
-        const pingRes = await fetch(
-          `https://www.google.com/ping?sitemap=${encodeURIComponent('https://morenateach.com/sitemap.xml')}`,
-          { method: 'GET' }
-        );
-        pingStatus = pingRes.status;
-        pingOk = pingRes.ok;
-      } catch (err: any) {
-        pingError = err?.message || 'Sitemap ping request failed.';
-      }
-
-      const submissionRecord = {
-        url: targetUrl,
-        requestedAt: now,
-        requestedBy: actor.id,
-        status: pingOk ? 'SITEMAP_PING_SUBMITTED' : 'PING_FAILED',
-        pingStatus,
-        pingOk,
-        verifiedIndexed: null
-      };
-
-      await prisma.platformSetting.upsert({
-        where: { key: cleanKey },
-        update: { value: JSON.stringify(submissionRecord) },
-        create: { key: cleanKey, value: JSON.stringify(submissionRecord) }
-      });
-
-      return NextResponse.json({
-        success: pingOk,
-        action: 'REQUEST_INDEXING',
-        source: 'SITEMAP_PING',
-        url: targetUrl,
-        submittedAt: now,
-        status: submissionRecord.status,
-        pingStatus,
-        indexed: null,
-        verified: false,
-        message: pingOk
-          ? `Sitemap ping submitted for ${targetUrl} (HTTP ${pingStatus}). Indexing outcome is not yet verified by Google Search Console.`
-          : `Failed to submit sitemap ping for ${targetUrl}: ${pingError || `HTTP ${pingStatus}`}`
-      }, { status: pingOk ? 200 : 502 });
-    }
-
-    // -------------------------------------------------------------
-    // ACTION 2: INSPECT URL (Official Google Search Console URL Inspection API)
-    // -------------------------------------------------------------
+    // Load Google Search Console credentials (encrypted in PlatformSetting or env)
     const keys = await prisma.platformSetting.findMany({
       where: {
         key: {
@@ -133,6 +78,116 @@ export async function POST(req: NextRequest) {
       ? decryptSecret(keyMap['seo_google_service_account_key']) || keyMap['seo_google_service_account_key']
       : process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '';
     const privateKey = rawPrivateKey.replace(/\\n/g, '\n').trim();
+
+    // -------------------------------------------------------------
+    // ACTION 1: REQUEST INDEXING (Official Search Console Sitemaps API)
+    // -------------------------------------------------------------
+    if (action === 'REQUEST_INDEXING') {
+      const cleanKey = `seo_index_request_${encodeURIComponent(targetUrl).slice(0, 100)}`;
+      const now = new Date().toISOString();
+      const sitemapUrl = `${siteUrl.replace(/\/$/, '')}/sitemap.xml`;
+
+      if (!clientEmail || !privateKey) {
+        return NextResponse.json(
+          {
+            success: false,
+            available: false,
+            action: 'REQUEST_INDEXING',
+            source: 'GOOGLE_SEARCH_CONSOLE_SITEMAPS_API',
+            url: targetUrl,
+            submittedAt: now,
+            status: 'UNAVAILABLE',
+            indexed: null,
+            verified: false,
+            error:
+              'Google Search Console API credentials are not configured. Sitemap submission is unavailable.'
+          },
+          { status: 503 }
+        );
+      }
+
+      const writeToken = await getGoogleServiceAccountToken(clientEmail, privateKey, [
+        'https://www.googleapis.com/auth/webmasters'
+      ]);
+      if (!writeToken) {
+        return NextResponse.json(
+          {
+            success: false,
+            available: false,
+            action: 'REQUEST_INDEXING',
+            source: 'GOOGLE_SEARCH_CONSOLE_SITEMAPS_API',
+            url: targetUrl,
+            submittedAt: now,
+            status: 'ERROR',
+            indexed: null,
+            verified: false,
+            error: 'Failed to authenticate with Google Search Console Sitemaps API.'
+          },
+          { status: 502 }
+        );
+      }
+
+      const gscSitemapEndpoint = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(
+        siteUrl
+      )}/sitemaps/${encodeURIComponent(sitemapUrl)}`;
+
+      let submitOk = false;
+      let submitStatus: number | null = null;
+      let submitError: string | null = null;
+      try {
+        const submitRes = await fetch(gscSitemapEndpoint, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${writeToken}` }
+        });
+        submitStatus = submitRes.status;
+        submitOk = submitRes.ok;
+        if (!submitRes.ok) {
+          submitError = (await submitRes.text().catch(() => '')).slice(0, 200);
+        }
+      } catch (err: any) {
+        submitError = err?.message || 'Search Console sitemap submission failed.';
+      }
+
+      const submissionRecord = {
+        url: targetUrl,
+        sitemapUrl,
+        requestedAt: now,
+        requestedBy: actor.id,
+        status: submitOk ? 'SITEMAP_SUBMITTED' : 'SUBMISSION_FAILED',
+        upstreamStatus: submitStatus,
+        verifiedIndexed: null
+      };
+
+      await prisma.platformSetting.upsert({
+        where: { key: cleanKey },
+        update: { value: JSON.stringify(submissionRecord) },
+        create: { key: cleanKey, value: JSON.stringify(submissionRecord) }
+      });
+
+      return NextResponse.json(
+        {
+          success: submitOk,
+          available: true,
+          action: 'REQUEST_INDEXING',
+          source: 'GOOGLE_SEARCH_CONSOLE_SITEMAPS_API',
+          url: targetUrl,
+          sitemapUrl,
+          submittedAt: now,
+          status: submissionRecord.status,
+          upstreamStatus: submitStatus,
+          indexed: null,
+          verified: false,
+          message: submitOk
+            ? `Sitemap ${sitemapUrl} submitted to Google Search Console (HTTP ${submitStatus}). Indexing outcome is pending Google processing.`
+            : `Google Search Console Sitemaps API returned HTTP ${submitStatus}${submitError ? `: ${submitError}` : ''}`
+        },
+        { status: submitOk ? 200 : 502 }
+      );
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 2: INSPECT URL (Official Google Search Console URL Inspection API)
+    // -------------------------------------------------------------
 
     if (!clientEmail || !privateKey) {
       return NextResponse.json(

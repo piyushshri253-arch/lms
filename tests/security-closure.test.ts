@@ -36,6 +36,7 @@ import {
 import {
   hasSeoReadAccess,
   hasSeoManagerAccess,
+  hasIntegrationManageAccess,
   canManageTargetSpecialist,
 } from '../src/lib/seo-rbac';
 import { ALLOWED_PUBLIC_SIGNUP_ROLES } from '../src/lib/signup-finalizer';
@@ -285,6 +286,21 @@ async function run() {
 
   console.log('[PASS] MTL-SEC-006.1: SEO API least-privilege read/manage guards verified.');
   console.log('[PASS] MTL-SEC-007.1: Public signup strict role allowlist rejects SEO, Admin, and unknown roles.');
+
+  // MTL-SEC-005: Integration credential authorization & encryption
+  const adminIntegration = { id: 'adm-6', name: 'Int Admin', email: 'a6@x.com', role: 'ADMIN' as const, permissions: ['integrations.manage'] };
+  assert.strictEqual(hasIntegrationManageAccess(superAdmin), true);
+  assert.strictEqual(hasIntegrationManageAccess(adminIntegration), true);
+  assert.strictEqual(hasIntegrationManageAccess(adminNoSeo), false);
+  assert.strictEqual(hasIntegrationManageAccess(seoMgr), false);
+  assert.strictEqual(hasIntegrationManageAccess(seoSpec), false);
+
+  const rawMetaToken = 'EAABsbCS1iHgBO_test_meta_access_token_value';
+  const encryptedCred = encryptSecret(rawMetaToken);
+  assert(!encryptedCred.includes(rawMetaToken), 'Encrypted credential must not contain plaintext token');
+  assert.strictEqual(decryptSecret(encryptedCred), rawMetaToken);
+  console.log('[PASS] MTL-SEC-005.1: Integration credential auth (Super Admin / integrations.manage) & encryption verified.');
+
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

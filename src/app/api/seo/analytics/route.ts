@@ -2,6 +2,7 @@ import { getGoogleServiceAccountToken, fetchLiveSearchConsoleAnalytics, fetchLiv
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireSeoRead } from '@/lib/seo-rbac';
+import { decryptSecret } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
   try {
@@ -70,7 +71,9 @@ export async function GET(req: NextRequest) {
     for (const k of dbKeys) creds[k.key] = k.value;
 
     const gServiceEmail = creds['seo_google_service_account_email'] || process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '';
-    const gServiceKey = creds['seo_google_service_account_key'] || process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '';
+    const gServiceKey = creds['seo_google_service_account_key']
+      ? decryptSecret(creds['seo_google_service_account_key']) || creds['seo_google_service_account_key']
+      : process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '';
     const ga4PropertyId = creds['seo_ga4_property_id'] || process.env.GA4_PROPERTY_ID || '560471393';
     const rawSiteUrl = creds['seo_search_console_site_url'] || process.env.GOOGLE_SEARCH_CONSOLE_SITE_URL || 'https://morenateach.com';
     const siteUrl = rawSiteUrl.endsWith('/') ? rawSiteUrl : `${rawSiteUrl}/`;
@@ -263,9 +266,13 @@ export async function GET(req: NextRequest) {
     }
 
     const gAdsCustomerId = creds['seo_google_ads_customer_id'] || process.env.GOOGLE_ADS_CUSTOMER_ID || '';
-    const gAdsDevToken = creds['seo_google_ads_developer_token'] || process.env.GOOGLE_ADS_DEVELOPER_TOKEN || '';
+    const gAdsDevToken = creds['seo_google_ads_developer_token']
+      ? decryptSecret(creds['seo_google_ads_developer_token']) || creds['seo_google_ads_developer_token']
+      : process.env.GOOGLE_ADS_DEVELOPER_TOKEN || '';
     const metaAdAccountId = creds['seo_meta_ad_account_id'] || process.env.META_AD_ACCOUNT_ID || '';
-    const metaToken = creds['seo_meta_access_token'] || process.env.META_ACCESS_TOKEN || '';
+    const metaToken = creds['seo_meta_access_token']
+      ? decryptSecret(creds['seo_meta_access_token']) || creds['seo_meta_access_token']
+      : process.env.META_ACCESS_TOKEN || '';
 
     const hasGoogleSearchConsole = Boolean(siteUrl || process.env.GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL || process.env.GOOGLE_CLIENT_ID);
     const hasGoogleAnalytics = Boolean(process.env.GA4_PROPERTY_ID || process.env.GOOGLE_CLIENT_ID);
@@ -278,8 +285,11 @@ export async function GET(req: NextRequest) {
       try {
         const cleanAct = metaAdAccountId.startsWith('act_') ? metaAdAccountId : `act_${metaAdAccountId}`;
         const metaRes = await fetch(
-          `https://graph.facebook.com/v19.0/${cleanAct}/insights?fields=campaign_id,campaign_name,spend,impressions,reach,clicks,conversions&date_preset=${range === '7D' ? 'last_7d' : range === '90D' ? 'last_90d' : 'last_30d'}&access_token=${metaToken}`,
-          { next: { revalidate: 60 } }
+          `https://graph.facebook.com/v19.0/${encodeURIComponent(cleanAct)}/insights?fields=campaign_id,campaign_name,spend,impressions,reach,clicks,conversions&date_preset=${range === '7D' ? 'last_7d' : range === '90D' ? 'last_90d' : 'last_30d'}`,
+          {
+            headers: { Authorization: `Bearer ${metaToken}` },
+            next: { revalidate: 60 }
+          }
         );
         if (metaRes.ok) {
           const metaJson = await metaRes.json();

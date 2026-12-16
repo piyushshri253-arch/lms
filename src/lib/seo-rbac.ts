@@ -1,5 +1,53 @@
 import { NextResponse } from 'next/server';
 import { AuthSessionUser, getCurrentUser, isAdminRole } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+
+export async function isSpecialistAssignedToCourse(
+  actor: AuthSessionUser,
+  courseId: string
+): Promise<boolean> {
+  if (hasSeoManagerAccess(actor)) return true;
+  if (!courseId) return false;
+
+  // 1. Check course-level SEO workflow assignment
+  try {
+    const wfRow = await prisma.platformSetting.findUnique({
+      where: { key: `seo_workflow_${courseId}` }
+    });
+    if (wfRow?.value) {
+      const wf = JSON.parse(wfRow.value);
+      const assigned = wf?.assignment;
+      if (
+        assigned &&
+        (assigned.specialistId === actor.id || assigned.specialistEmail === actor.email)
+      ) {
+        return true;
+      }
+    }
+  } catch {}
+
+  // 2. Check SEO team assignments list
+  try {
+    const assignRow = await prisma.platformSetting.findUnique({
+      where: { key: 'seo_team_assignments' }
+    });
+    if (assignRow?.value) {
+      const list = JSON.parse(assignRow.value);
+      if (
+        Array.isArray(list) &&
+        list.some(
+          (a: { courseId?: string; specialistId?: string; specialistEmail?: string }) =>
+            a.courseId === courseId &&
+            (a.specialistId === actor.id || a.specialistEmail === actor.email)
+        )
+      ) {
+        return true;
+      }
+    }
+  } catch {}
+
+  return false;
+}
 
 export const SEO_ROLES = ['SEO_SPECIALIST', 'SEO_MANAGER', 'SEO'];
 export const SEO_MANAGER_ALLOWED_ROLES = [
@@ -68,6 +116,36 @@ export async function requireSeoManage(): Promise<
     return {
       error: NextResponse.json(
         { error: 'Forbidden: SEO Manager or authorized SEO Administrator permission required.' },
+        { status: 403 }
+      )
+    };
+  }
+  return { actor };
+}
+
+export function hasIntegrationManageAccess(user: AuthSessionUser): boolean {
+  if (user.role === 'SUPER_ADMIN') return true;
+  if (isAdminRole(user.role)) {
+    return Boolean(
+      user.permissions?.includes('ALL') ||
+        user.permissions?.includes('integrations.manage') ||
+        user.permissions?.includes('admin.manage')
+    );
+  }
+  return false;
+}
+
+export async function requireIntegrationManage(): Promise<
+  { actor: AuthSessionUser; error?: undefined } | { actor?: undefined; error: NextResponse }
+> {
+  const actor = await getCurrentUser();
+  if (!actor) {
+    return { error: NextResponse.json({ error: 'Authentication required.' }, { status: 401 }) };
+  }
+  if (!hasIntegrationManageAccess(actor)) {
+    return {
+      error: NextResponse.json(
+        { error: 'Forbidden: Super Admin or authorized Integration Administrator permission required.' },
         { status: 403 }
       )
     };

@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getCurrentUser } from '@/lib/auth';
+import { requireSeoRead, requireSeoManage } from '@/lib/seo-rbac';
 
 const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80';
 
 export async function GET() {
   try {
-    const session = await getCurrentUser();
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const session = auth.actor;
 
     // Check if customized profile is saved in PlatformSetting
     let customProfile: any = null;
@@ -46,6 +48,9 @@ export async function GET() {
 
 export async function PUT(req: NextRequest) {
   try {
+    const auth = await requireSeoManage();
+    if (auth.error) return auth.error;
+
     const body = await req.json();
     const { name, avatar, roleTitle, email } = body;
 
@@ -69,8 +74,8 @@ export async function PUT(req: NextRequest) {
       create: { key: 'seo_admin_profile', value: JSON.stringify(payload) }
     });
 
-    // 2. Also update User record in DB if session exists
-    const session = await getCurrentUser();
+    // 2. Also update User record in DB for the authenticated actor
+    const session = auth.actor;
     if (session?.id) {
       try {
         await prisma.user.update({

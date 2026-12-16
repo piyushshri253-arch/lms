@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notification';
-import { requireSeoRead } from '@/lib/seo-rbac';
+import { requireSeoRead, hasSeoManagerAccess } from '@/lib/seo-rbac';
 
 const SETTING_QUERIES_KEY = 'seo_team_queries';
 
@@ -130,6 +130,7 @@ export async function POST(req: NextRequest) {
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
 
     const body = await req.json();
     const { action } = body;
@@ -168,9 +169,9 @@ export async function POST(req: NextRequest) {
         description: description.trim(),
         courseId: courseId || undefined,
         courseTitle: courseTitle || undefined,
-        specialistId: specialistId || 'specialist_user',
-        specialistName: specialistName || 'Team Member',
-        specialistRole: specialistRole || 'SEO Specialist',
+        specialistId: actor.id,
+        specialistName: actor.name,
+        specialistRole: actor.role,
         category: category || 'GENERAL',
         priority: priority || 'NORMAL',
         status: 'OPEN',
@@ -213,7 +214,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'REPLY_QUERY') {
-      const { queryId, message, senderId, senderName, senderRole } = body;
+      const { queryId, message } = body;
 
       if (!queryId || !message || !message.trim()) {
         return NextResponse.json({ error: 'queryId and non-empty message are required.' }, { status: 400 });
@@ -224,11 +225,18 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Query not found' }, { status: 404 });
       }
 
+      if (!hasSeoManagerAccess(actor) && currentList[targetIdx].specialistId !== actor.id) {
+        return NextResponse.json(
+          { error: 'Forbidden: You can only reply to your own queries.' },
+          { status: 403 }
+        );
+      }
+
       const newReply: SeoQueryReply = {
         id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        senderId: senderId || 'seo_manager',
-        senderName: senderName || 'SEO Manager',
-        senderRole: senderRole || 'SEO_MANAGER',
+        senderId: actor.id,
+        senderName: actor.name,
+        senderRole: actor.role,
         message: message.trim(),
         createdAt: new Date().toISOString()
       };
@@ -250,11 +258,11 @@ export async function POST(req: NextRequest) {
 
       // Notify the original author
       try {
-        if (updatedQuery.specialistId && senderRole === 'SEO_MANAGER') {
+        if (updatedQuery.specialistId && hasSeoManagerAccess(actor)) {
           await createNotification({
             userId: updatedQuery.specialistId,
             title: `💬 Manager Replied to Your Query`,
-            message: `SEO Manager replied to "${updatedQuery.title}": "${message.slice(0, 80)}..."`,
+            message: `${actor.name} replied to "${updatedQuery.title}": "${message.slice(0, 80)}..."`,
             type: 'SUPPORT',
             category: 'SUPPORT',
             link: '/seo?nav=Team+Queries'
@@ -270,6 +278,12 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'RESOLVE_QUERY') {
+      if (!hasSeoManagerAccess(actor)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Only SEO Managers or authorized SEO Administrators can resolve queries.' },
+          { status: 403 }
+        );
+      }
       const { queryId, resolutionNote } = body;
 
       const targetIdx = currentList.findIndex((q) => q.id === queryId);
@@ -286,9 +300,9 @@ export async function POST(req: NextRequest) {
       if (resolutionNote?.trim()) {
         updatedQuery.replies.push({
           id: `rep_resolve_${Date.now()}`,
-          senderId: 'seo_manager',
-          senderName: 'SEO Manager',
-          senderRole: 'SEO_MANAGER',
+          senderId: actor.id,
+          senderName: actor.name,
+          senderRole: actor.role,
           message: `✓ [RESOLVED]: ${resolutionNote.trim()}`,
           createdAt: new Date().toISOString()
         });

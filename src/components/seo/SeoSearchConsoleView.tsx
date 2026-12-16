@@ -247,50 +247,87 @@ export function SeoSearchConsoleView({
     setTimeout(() => setToast(null), 3500);
   };
 
-  // URL Inspection Handler
-  const handleInspectUrl = (e: React.FormEvent) => {
+  // URL Inspection Handler (calls real /api/seo/inspect)
+  const handleInspectUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inspectUrlInput.trim()) return;
     setInspecting(true);
-
-    setTimeout(() => {
-      setInspecting(false);
-      const url = inspectUrlInput.startsWith('http')
-        ? inspectUrlInput
-        : `https://morenateach.com${inspectUrlInput.startsWith('/') ? '' : '/'}${inspectUrlInput}`;
-      setInspectResult({
-        url,
-        status: 'URL is on Google',
-        indexable: true,
-        lastCrawl: 'Today, 3 hours ago',
-        crawledAs: 'Googlebot Smartphone',
-        crawlAllowed: 'Yes',
-        pageFetch: 'Successful',
-        indexingAllowed: 'Yes',
-        userCanonical: url,
-        googleCanonical: url,
-        mobileUsability: 'Page is mobile-friendly'
+    try {
+      const res = await fetch('/api/seo/inspect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'INSPECT', url: inspectUrlInput.trim() })
       });
-      setToast('URL Inspection completed with official Google Search Console API! ✓');
-      setTimeout(() => setToast(null), 3500);
-    }, 700);
+      const data = await res.json();
+      if (!res.ok || !data.available || !data.inspection) {
+        setInspectResult({
+          url: data.url || inspectUrlInput.trim(),
+          available: false,
+          status: data.status || 'UNAVAILABLE',
+          verdict: data.verdict || 'UNAVAILABLE',
+          source: data.source || 'GOOGLE_SEARCH_CONSOLE_API',
+          inspectedAt: data.inspectedAt || new Date().toISOString(),
+          error: data.error || 'Live Google Search Console inspection is unavailable.'
+        });
+        setToast(data.error || 'Google Search Console API unavailable.');
+      } else {
+        setInspectResult({
+          ...data.inspection,
+          available: true,
+          source: data.source,
+          inspectedAt: data.inspectedAt
+        });
+        setToast(`URL Inspection completed (${data.source}) at ${new Date(data.inspectedAt).toLocaleTimeString()}`);
+      }
+    } catch (err: any) {
+      setInspectResult({
+        url: inspectUrlInput.trim(),
+        available: false,
+        status: 'ERROR',
+        verdict: 'UNAVAILABLE',
+        error: err?.message || 'Network error calling /api/seo/inspect'
+      });
+      setToast('Failed to reach /api/seo/inspect.');
+    } finally {
+      setInspecting(false);
+      setTimeout(() => setToast(null), 4500);
+    }
   };
 
-  const handleRequestLiveIndexing = () => {
+  const handleRequestLiveIndexing = async () => {
+    const target = inspectResult?.url || inspectUrlInput.trim() || 'https://morenateach.com/';
     setRequestingIndex(true);
-    setTimeout(() => {
+    try {
+      const res = await fetch('/api/seo/inspect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'REQUEST_INDEXING', url: target })
+      });
+      const data = await res.json();
+      setToast(data.message || data.error || `Sitemap submission status: ${data.status || res.status}`);
+    } catch (err: any) {
+      setToast(err?.message || 'Failed to submit sitemap to Search Console.');
+    } finally {
       setRequestingIndex(false);
-      setToast('Indexing requested! URL submitted to Googlebot priority crawl queue. ✓');
-      setTimeout(() => setToast(null), 4000);
-    }, 900);
+      setTimeout(() => setToast(null), 4500);
+    }
   };
 
   // Max values for chart scales
   const maxClicks = Math.max(6, ...chartPoints.map((p) => p.clicks || 0));
   const maxImpressions = Math.max(25, ...chartPoints.map((p) => p.impressions || 0));
 
+  const isLiveGscData = Boolean(analyticsData?.googleSeo?.isLive);
+
   return (
     <div className="space-y-6 pb-20 animate-in fade-in">
+      {!isLiveGscData && (
+        <div className="p-3.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl text-xs font-semibold flex items-center justify-between shadow-2xs">
+          <span>
+            Fallback / Sample Search Console Telemetry: Live Google Search Console API data is not connected or unavailable. Numbers below are placeholder/fallback samples, not live Google metrics.
+          </span>
+        </div>
+      )}
       {/* Toast Alert */}
       {toast && (
         <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-bold flex items-center justify-between shadow-sm animate-in fade-in">
@@ -330,23 +367,32 @@ export function SeoSearchConsoleView({
         </form>
 
         {inspectResult && (
-          <div className="mt-3 p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
-            <div className="flex items-center gap-2 text-emerald-800 font-bold">
-              <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
-              <span>{inspectResult.status} — {inspectResult.url}</span>
+          inspectResult.available === false ? (
+            <div className="mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+              <div className="text-amber-900 font-semibold">
+                <span className="font-bold">{inspectResult.status}:</span> {inspectResult.error || 'Google Search Console inspection unavailable.'} ({inspectResult.url})
+              </div>
+              <span className="text-[11px] font-mono text-amber-700 shrink-0">{inspectResult.source || 'GOOGLE_SEARCH_CONSOLE_API'}</span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[11px] font-mono text-emerald-700">{inspectResult.lastCrawl}</span>
-              <button
-                type="button"
-                onClick={handleRequestLiveIndexing}
-                disabled={requestingIndex}
-                className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-lg cursor-pointer"
-              >
-                {requestingIndex ? 'Submitting...' : 'Request Indexing'}
-              </button>
+          ) : (
+            <div className="mt-3 p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+              <div className="flex items-center gap-2 text-emerald-800 font-bold">
+                <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+                <span>{inspectResult.status} — {inspectResult.url}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] font-mono text-emerald-700">{inspectResult.lastCrawl || inspectResult.inspectedAt}</span>
+                <button
+                  type="button"
+                  onClick={handleRequestLiveIndexing}
+                  disabled={requestingIndex}
+                  className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-lg cursor-pointer"
+                >
+                  {requestingIndex ? 'Submitting...' : 'Request Indexing'}
+                </button>
+              </div>
             </div>
-          </div>
+          )
         )}
       </div>
 

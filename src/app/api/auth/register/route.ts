@@ -120,9 +120,20 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      if (Date.now() > new Date(parsedInvite.expiresAt).getTime()) {
+      if (
+        !parsedInvite.role ||
+        !['REVIEWER', 'AUDITOR'].includes(String(parsedInvite.role).toUpperCase())
+      ) {
         return NextResponse.json(
-          { error: 'This Auditor invitation link has expired (valid for 2 hours only). Please contact Super Admin for a fresh invite.' },
+          { error: 'Invitation token is missing a valid Reviewer/Auditor role.' },
+          { status: 403 }
+        );
+      }
+
+      const expiresAtMs = parsedInvite.expiresAt ? new Date(parsedInvite.expiresAt).getTime() : NaN;
+      if (!parsedInvite.expiresAt || Number.isNaN(expiresAtMs) || Date.now() > expiresAtMs) {
+        return NextResponse.json(
+          { error: 'This Auditor invitation link is invalid or has expired (valid for 2 hours only). Please contact Super Admin for a fresh invite.' },
           { status: 410 }
         );
       }

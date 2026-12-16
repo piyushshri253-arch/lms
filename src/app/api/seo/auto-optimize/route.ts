@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireSeoRead } from '@/lib/seo-rbac';
+import { requireSeoRead, hasSeoManagerAccess, isSpecialistAssignedToCourse } from '@/lib/seo-rbac';
 
 export async function POST(req: NextRequest) {
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
     let body: any = {};
     try {
       body = await req.json();
@@ -75,6 +76,13 @@ export async function POST(req: NextRequest) {
 
     // Case 1: Optimize ALL pending courses in LMS
     if (mode === 'ALL' || courseId === 'all') {
+      if (!hasSeoManagerAccess(actor)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Bulk SEO optimization requires SEO Manager or authorized SEO Administrator permission.' },
+          { status: 403 }
+        );
+      }
+
       const courses = await prisma.course.findMany({
         where: {
           parentCourseId: null,
@@ -132,6 +140,14 @@ export async function POST(req: NextRequest) {
     // Case 2: Optimize a SINGLE specific course by ID
     if (!courseId) {
       return NextResponse.json({ error: 'courseId or mode: ALL is required' }, { status: 400 });
+    }
+
+    const canOptimizeCourse = await isSpecialistAssignedToCourse(actor, courseId);
+    if (!canOptimizeCourse) {
+      return NextResponse.json(
+        { error: 'Forbidden: You can only optimize courses assigned to you.' },
+        { status: 403 }
+      );
     }
 
     const course = await prisma.course.findUnique({

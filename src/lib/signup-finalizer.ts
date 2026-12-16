@@ -128,11 +128,12 @@ export async function finalizeVerifiedSignup({
     if (parsedInvite.used) {
       throw new Error('This invitation token has already been used.');
     }
-    if (parsedInvite.expiresAt && Date.now() > new Date(parsedInvite.expiresAt).getTime()) {
-      throw new Error('This invitation token has expired.');
+    const expiresAtMs = parsedInvite.expiresAt ? new Date(parsedInvite.expiresAt).getTime() : NaN;
+    if (!parsedInvite.expiresAt || Number.isNaN(expiresAtMs) || Date.now() > expiresAtMs) {
+      throw new Error('This invitation token is invalid or has expired.');
     }
-    if (parsedInvite.role && !['REVIEWER', 'AUDITOR'].includes(String(parsedInvite.role).toUpperCase())) {
-      throw new Error('Invitation role mismatch.');
+    if (!parsedInvite.role || !['REVIEWER', 'AUDITOR'].includes(String(parsedInvite.role).toUpperCase())) {
+      throw new Error('Invitation role is missing or mismatched.');
     }
     const lockKey = `auditor_invite_consumed_${userData.inviteToken}`;
     try {

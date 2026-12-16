@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getCurrentUser } from '@/lib/auth';
+import { requireSeoRead } from '@/lib/seo-rbac';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const session = auth.actor;
     const isSpecialist = session?.role === 'SEO_SPECIALIST' || session?.role === 'SEO';
 
     // 1. Fetch real courses to create live course SEO notifications
@@ -150,6 +152,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+
     const body = await req.json().catch(() => ({}));
     return NextResponse.json({
       success: true,

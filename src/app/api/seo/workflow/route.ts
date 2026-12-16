@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireSeoRead, hasSeoManagerAccess } from '@/lib/seo-rbac';
+import { requireSeoRead, hasSeoManagerAccess, isSpecialistAssignedToCourse } from '@/lib/seo-rbac';
 import {
   getCourseSeoWorkflow,
   transitionSeoWorkflow,
@@ -99,6 +99,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'SUBMIT_FOR_REVIEW') {
+      const canSubmit = await isSpecialistAssignedToCourse(actor, courseId);
+      if (!canSubmit) {
+        return NextResponse.json(
+          { error: 'Forbidden: You can only submit courses assigned to you for SEO review.' },
+          { status: 403 }
+        );
+      }
       const updated = await transitionSeoWorkflow(
         courseId,
         'SEO_SUBMITTED_FOR_APPROVAL',

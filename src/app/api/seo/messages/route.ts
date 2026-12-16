@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getCurrentUser } from '@/lib/auth';
+import { requireSeoRead } from '@/lib/seo-rbac';
 import { getCourseSeoMessages, sendCourseSeoMessage } from '@/lib/seo-workflow';
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+
     const { searchParams } = new URL(req.url);
     const courseId = searchParams.get('courseId');
 
@@ -21,7 +24,10 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await getCurrentUser();
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const actor = auth.actor;
+
     const body = await req.json();
     const { courseId, recipientId, recipientName, message } = body;
 
@@ -41,10 +47,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Course not found' }, { status: 404 });
     }
 
-    const sender = user || {
-      id: 'seo_team_member',
-      name: 'SEO Specialist',
-      role: 'SEO_SPECIALIST'
+    const sender = {
+      id: actor.id,
+      name: actor.name,
+      role: actor.role
     };
 
     const targetRecipientId = recipientId || course.instructorId || '';
