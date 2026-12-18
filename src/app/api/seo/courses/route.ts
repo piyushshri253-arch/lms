@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireSeoRead } from '@/lib/seo-rbac';
+import { requireSeoRead, hasSeoManagerAccess, getAssignedCourseIds } from '@/lib/seo-rbac';
 
 interface CourseAdsMeta {
   googleAds: {
@@ -120,15 +120,20 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get('search')?.toLowerCase() || '';
     const statusFilter = searchParams.get('filter') || 'ALL'; // ALL, COMPLETED, PENDING, ACTIVE_ADS
     const mode = searchParams.get('mode') || 'REAL';
 
+    const isManager = hasSeoManagerAccess(actor);
+    const assignedCourseIds = isManager ? null : await getAssignedCourseIds(actor);
+
     const courses = await prisma.course.findMany({
       where: {
-        parentCourseId: null // Root courses
+        parentCourseId: null, // Root courses
+        ...(assignedCourseIds !== null ? { id: { in: assignedCourseIds } } : {})
       },
       include: {
         instructor: {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireSeoRead, isSpecialistAssignedToCourse } from '@/lib/seo-rbac';
+import { requireSeoRead, hasSeoManagerAccess, isSpecialistAssignedToCourse } from '@/lib/seo-rbac';
 
 export async function GET(
   req: NextRequest,
@@ -224,6 +224,29 @@ export async function PUT(
       );
     }
 
+    const isManager = hasSeoManagerAccess(actor);
+    if (!isManager) {
+      const attemptedAcademicEdit =
+        slug !== undefined ||
+        thumbnail !== undefined ||
+        trailerVideoUrl !== undefined ||
+        shortDescription !== undefined ||
+        description !== undefined ||
+        whatYouWillLearn !== undefined ||
+        requirements !== undefined ||
+        targetAudience !== undefined ||
+        ads !== undefined;
+      if (attemptedAcademicEdit) {
+        return NextResponse.json(
+          {
+            error:
+              'Forbidden: Specialists may only update SEO metadata fields (seoTitle, seoDescription, keywords, canonicalUrl, schemaMarkup).'
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const cleanKeywords: string[] = Array.isArray(keywords)
       ? keywords.map((k) => String(k).trim()).filter(Boolean)
       : [];
@@ -233,15 +256,15 @@ export async function PUT(
       data: {
         seoTitle: seoTitle !== undefined ? String(seoTitle).trim() || null : undefined,
         seoDescription: seoDescription !== undefined ? String(seoDescription).trim() || null : undefined,
-        slug: slug !== undefined ? String(slug).trim() || undefined : undefined,
+        slug: isManager && slug !== undefined ? String(slug).trim() || undefined : undefined,
         tags: keywords !== undefined ? JSON.stringify(cleanKeywords) : undefined,
-        thumbnail: thumbnail !== undefined ? String(thumbnail).trim() || undefined : undefined,
-        trailerVideoUrl: trailerVideoUrl !== undefined ? String(trailerVideoUrl).trim() || null : undefined,
-        shortDescription: shortDescription !== undefined ? String(shortDescription).trim() || null : undefined,
-        description: description !== undefined ? String(description).trim() || undefined : undefined,
-        whatYouWillLearn: whatYouWillLearn !== undefined ? JSON.stringify(whatYouWillLearn) : undefined,
-        requirements: requirements !== undefined ? JSON.stringify(requirements) : undefined,
-        targetAudience: targetAudience !== undefined ? JSON.stringify(targetAudience) : undefined
+        thumbnail: isManager && thumbnail !== undefined ? String(thumbnail).trim() || undefined : undefined,
+        trailerVideoUrl: isManager && trailerVideoUrl !== undefined ? String(trailerVideoUrl).trim() || null : undefined,
+        shortDescription: isManager && shortDescription !== undefined ? String(shortDescription).trim() || null : undefined,
+        description: isManager && description !== undefined ? String(description).trim() || undefined : undefined,
+        whatYouWillLearn: isManager && whatYouWillLearn !== undefined ? JSON.stringify(whatYouWillLearn) : undefined,
+        requirements: isManager && requirements !== undefined ? JSON.stringify(requirements) : undefined,
+        targetAudience: isManager && targetAudience !== undefined ? JSON.stringify(targetAudience) : undefined
       }
     });
 

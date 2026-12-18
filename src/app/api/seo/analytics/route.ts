@@ -1,13 +1,19 @@
 import { getGoogleServiceAccountToken, fetchLiveSearchConsoleAnalytics, fetchLiveSearchConsoleQueries, fetchLiveSearchConsolePages } from '@/lib/google-search-console';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireSeoRead } from '@/lib/seo-rbac';
+import {
+  requireSeoRead,
+  hasSeoManagerAccess,
+  isSpecialistAssignedToCourse,
+  getAssignedCourseIds
+} from '@/lib/seo-rbac';
 import { readEncryptedSecretOnly } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
     const { searchParams } = new URL(req.url);
     const rawRange = (searchParams.get('range') || '90D').toUpperCase();
     const range = rawRange === '28D' ? '30D' : rawRange === '3M' ? '90D' : rawRange === '12M' ? '1Y' : rawRange;
@@ -16,6 +22,19 @@ export async function GET(req: NextRequest) {
     const dataMode = (searchParams.get('mode') || 'REAL').toUpperCase();
     const isRealMode = dataMode !== 'DEMO';
     const selectedMonth = (searchParams.get('month') || 'ALL').toUpperCase();
+
+    const isManager = hasSeoManagerAccess(actor);
+    const assignedCourseIds = isManager ? null : await getAssignedCourseIds(actor);
+
+    if (!isManager && courseId !== 'ALL' && courseId !== 'MAIN_WEBSITE') {
+      const canViewCourse = await isSpecialistAssignedToCourse(actor, courseId);
+      if (!canViewCourse) {
+        return NextResponse.json(
+          { error: 'Forbidden: You can only view analytics for courses assigned to you.' },
+          { status: 403 }
+        );
+      }
+    }
 
     // Multipliers based on range
     let factor = 1;
@@ -46,9 +65,18 @@ export async function GET(req: NextRequest) {
           }
         }
       }),
-      prisma.course.count({ where: { parentCourseId: null } }),
+      prisma.course.count({
+        where: {
+          parentCourseId: null,
+          ...(assignedCourseIds !== null ? { id: { in: assignedCourseIds } } : {})
+        }
+      }),
       prisma.course.findMany({
-        where: { parentCourseId: null, status: 'PUBLISHED' },
+        where: {
+          parentCourseId: null,
+          status: 'PUBLISHED',
+          ...(assignedCourseIds !== null ? { id: { in: assignedCourseIds } } : {})
+        },
         select: {
           id: true,
           title: true,
@@ -686,23 +714,19 @@ export async function GET(req: NextRequest) {
       }
     } else if (isRealMode) {
       if (isMultiCourse && multiTargetCourses.length > 0) {
-        topLandingPages = multiTargetCourses.map((c, i) => {
-          const cClicks = Math.max(1, 5 - i);
-          const cImpr = Math.max(20, 110 - i * 18);
-          return {
-            courseId: c.id,
-            courseSlug: c.slug,
-            path: `/courses/${c.slug}`,
-            title: `${c.title} — Online Course`,
-            category: c.category?.name || 'Education',
-            clicks: cClicks,
-            impressions: cImpr,
-            ctr: `${((cClicks / cImpr) * 100).toFixed(2)}%`,
-            avgPosition: Number((2.1 + i * 0.4).toFixed(1)),
-            seoStatus: c.seoTitle ? 'OPTIMIZED' : 'COMPLETED',
-            seoScore: c.seoTitle ? 92 : 85
-          };
-        });
+        topLandingPages = multiTargetCourses.map((c) => ({
+          courseId: c.id,
+          courseSlug: c.slug,
+          path: `/courses/${c.slug}`,
+          title: `${c.title} — Online Course`,
+          category: c.category?.name || 'Education',
+          clicks: 0,
+          impressions: 0,
+          ctr: '0.00%',
+          avgPosition: 0,
+          seoStatus: c.seoTitle ? 'CONFIGURED' : 'PENDING_CONFIG',
+          seoScore: null
+        }));
       } else if (isSingleCourse && targetCourse) {
         const matchedLivePage = Array.isArray(liveGscPages)
           ? liveGscPages.find((p: any) => {
@@ -725,35 +749,27 @@ export async function GET(req: NextRequest) {
             avgPosition: matchedLivePage?.position ? Number(matchedLivePage.position.toFixed(1)) : 0,
             seoStatus: targetCourse.seoTitle ? 'CONFIGURED' : 'PENDING_CONFIG',
             seoScore: null
-          },
-          { courseId: 'COURSES_CATALOG', path: '/courses', title: 'Course Catalog & Teacher Training Programs', category: 'Admissions & Catalog', clicks: 8, impressions: 290, ctr: '2.76%', avgPosition: 2.8, seoStatus: 'OPTIMIZED', seoScore: 94 },
-          { courseId: 'MAIN_WEBSITE', path: '/', title: 'Home — Morena Teach Official Brand Portal', category: 'Brand & Root Domain', clicks: 32, impressions: 780, ctr: '4.10%', avgPosition: 1.1, seoStatus: 'OPTIMIZED', seoScore: 98 }
+          }
         ];
       } else if (isMainWebsite) {
         topLandingPages = [
-          { courseId: 'MAIN_WEBSITE', path: '/', title: 'Home — Morena Teach Official Brand Portal', category: 'Brand & Root Domain', clicks: 32, impressions: 780, ctr: '4.10%', avgPosition: 1.1, seoStatus: 'OPTIMIZED', seoScore: 98 },
-          { courseId: 'COURSES_CATALOG', path: '/courses', title: 'Course Catalog & Teacher Training Programs', category: 'Admissions & Catalog', clicks: 8, impressions: 290, ctr: '2.76%', avgPosition: 2.8, seoStatus: 'OPTIMIZED', seoScore: 94 },
-          { courseId: 'ABOUT_PAGE', path: '/about', title: 'About Morena Teach & Faculty Excellence', category: 'Institutional', clicks: 4, impressions: 170, ctr: '2.35%', avgPosition: 2.2, seoStatus: 'OPTIMIZED', seoScore: 96 },
-          { courseId: 'CONTACT_PAGE', path: '/contact', title: 'Contact Admissions & Support Team', category: 'Admissions', clicks: 3, impressions: 110, ctr: '2.72%', avgPosition: 1.9, seoStatus: 'OPTIMIZED', seoScore: 95 }
+          { courseId: 'MAIN_WEBSITE', path: '/', title: 'Home — Morena Teach Official Brand Portal', category: 'Brand & Root Domain', clicks: 0, impressions: 0, ctr: '0.00%', avgPosition: 0, seoStatus: 'CONFIGURED', seoScore: null },
+          { courseId: 'COURSES_CATALOG', path: '/courses', title: 'Course Catalog & Teacher Training Programs', category: 'Admissions & Catalog', clicks: 0, impressions: 0, ctr: '0.00%', avgPosition: 0, seoStatus: 'CONFIGURED', seoScore: null }
         ];
       } else {
-        // ALL LMS COURSES CONSOLIDATED
-        topLandingPages = [
-          { courseId: 'MAIN_WEBSITE', path: '/', title: 'Home — Morena Teach Official Brand Portal', category: 'Brand & Root Domain', clicks: 32, impressions: 780, ctr: '4.10%', avgPosition: 1.1, seoStatus: 'OPTIMIZED', seoScore: 98 },
-          { courseId: 'COURSES_CATALOG', path: '/courses', title: 'Course Catalog & Teacher Training Programs', category: 'Admissions & Catalog', clicks: 8, impressions: 290, ctr: '2.76%', avgPosition: 2.8, seoStatus: 'OPTIMIZED', seoScore: 94 },
-          ...publishedCourses.slice(0, 6).map((c, i) => ({
-            courseId: c.id,
-            path: `/courses/${c.slug}`,
-            title: c.title,
-            category: c.category?.name || 'Education',
-            clicks: Math.max(1, 8 - i),
-            impressions: Math.max(20, 180 - i * 22),
-            ctr: '3.80%',
-            avgPosition: Number((2.4 + i * 0.4).toFixed(1)),
-            seoStatus: c.seoTitle ? 'OPTIMIZED' : 'COMPLETED',
-            seoScore: c.seoTitle ? 92 : 85
-          }))
-        ];
+        // ALL LMS COURSES CONSOLIDATED (zeroes until live GSC page data returns)
+        topLandingPages = publishedCourses.slice(0, 8).map((c) => ({
+          courseId: c.id,
+          path: `/courses/${c.slug}`,
+          title: c.title,
+          category: c.category?.name || 'Education',
+          clicks: 0,
+          impressions: 0,
+          ctr: '0.00%',
+          avgPosition: 0,
+          seoStatus: c.seoTitle ? 'CONFIGURED' : 'PENDING_CONFIG',
+          seoScore: null
+        }));
       }
     } else {
       if (isMainWebsite) {
@@ -1293,12 +1309,13 @@ export async function GET(req: NextRequest) {
           trendHistory: []
         },
         googlebot: {
-          lastCrawl: '15 minutes ago',
-          crawlRequests24h: isRealMode ? 142 : isMainWebsite ? 4850 : isSingleCourse ? 142 : 1840,
-          smartphoneShare: 88,
-          desktopShare: 12,
-          avgResponseMs: 145,
-          status200Rate: '100%'
+          isLive: false,
+          lastCrawl: isRealMode ? 'Unavailable (Use URL Inspection)' : 'Demo Sample',
+          crawlRequests24h: isRealMode ? null : (isMainWebsite ? 4850 : 1840),
+          smartphoneShare: isRealMode ? null : 88,
+          desktopShare: isRealMode ? null : 12,
+          avgResponseMs: isRealMode ? null : 145,
+          status200Rate: isRealMode ? 'Unavailable' : '100%'
         },
         chartData,
         dateWiseReport,
@@ -1357,10 +1374,11 @@ export async function GET(req: NextRequest) {
       apiConnections: {
         googleSearchConsole: {
           name: 'Google Search Console API',
-          status: hasGoogleSearchConsole ? 'CONNECTED' : 'SIMULATING',
-          badge: hasGoogleSearchConsole ? 'Live Telemetry' : 'Simulated / Ready',
-          envKey: siteUrl || 'GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL / GOOGLE_CLIENT_ID',
-          isConfigured: hasGoogleSearchConsole
+          status: isGscLive ? 'CONNECTED_LIVE' : (hasGoogleSearchConsole ? 'CONFIGURED_NO_DATA' : 'UNAVAILABLE'),
+          badge: isGscLive ? 'Live Telemetry' : (hasGoogleSearchConsole ? 'Configured (No Live Data)' : 'Unavailable'),
+          envKey: siteUrl || 'GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL',
+          isConfigured: hasGoogleSearchConsole,
+          isLive: isGscLive
         },
         googleAnalytics: {
           name: 'Google Analytics 4 Data API',

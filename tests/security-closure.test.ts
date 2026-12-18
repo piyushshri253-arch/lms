@@ -340,10 +340,17 @@ async function run() {
   assert(keysSrc.includes('migrateLegacyPlaintextCredentials'), 'keys/route.ts must include plaintext credential migration');
   assert(!keysSrc.includes('migrateLegacyPlaintextCredentials().catch'), 'keys/route.ts must not swallow migration errors');
 
+  const coursesListSrc = fs.readFileSync(path.join(rootDir, 'src/app/api/seo/courses/route.ts'), 'utf8');
+  assert(coursesListSrc.includes('getAssignedCourseIds'), 'courses/route.ts must scope course list to assigned courses for specialists');
+
   const courseDetailSrc = fs.readFileSync(path.join(rootDir, 'src/app/api/seo/courses/[id]/route.ts'), 'utf8');
   assert(courseDetailSrc.includes('isSpecialistAssignedToCourse'), 'courses/[id]/route.ts GET and PUT must check assignment/manager permission');
+  assert(courseDetailSrc.includes('Specialists may only update SEO metadata fields'), 'courses/[id]/route.ts PUT must block specialists from modifying academic course fields');
 
-  console.log('[PASS] MTL-DATA-001.1: Separate GSC/GA4 isLive flags, no estimated course metrics & notification honesty verified.');
+  assert(!analyticsSrc.includes('Math.max(1, 5 - i)'), 'analytics/route.ts must not fabricate multi-course clicks');
+  assert(!analyticsSrc.includes('lastCrawl: \'15 minutes ago\''), 'analytics/route.ts must not fabricate Googlebot lastCrawl');
+
+  console.log('[PASS] MTL-DATA-001.1: Separate GSC/GA4 isLive flags, no synthetic landing-page/Googlebot metrics & notification honesty verified.');
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 
