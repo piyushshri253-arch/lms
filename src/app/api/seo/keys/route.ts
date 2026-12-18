@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireIntegrationManage } from '@/lib/seo-rbac';
-import { encryptSecret, decryptSecret } from '@/lib/security';
+import { encryptSecret, isEncryptedSecretFormat, readEncryptedSecretOnly } from '@/lib/security';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_ACTIONS = new Set(['SAVE', 'TEST_META']);
@@ -10,10 +10,6 @@ const SENSITIVE_CREDENTIAL_KEYS = [
   'seo_google_ads_developer_token',
   'seo_meta_access_token'
 ] as const;
-
-function isEncryptedFormat(val: string): boolean {
-  return /^[0-9a-f]{32}:[0-9a-f]{32}:[0-9a-f]+$/i.test(val.trim());
-}
 
 /**
  * Migrates any legacy plaintext sensitive credentials in PlatformSetting to AES-256-GCM ciphertext.
@@ -25,7 +21,7 @@ async function migrateLegacyPlaintextCredentials(): Promise<number> {
   });
   for (const row of rows) {
     const val = (row.value || '').trim();
-    if (val && !isEncryptedFormat(val)) {
+    if (val && !isEncryptedSecretFormat(val)) {
       const encrypted = encryptSecret(val);
       await prisma.platformSetting.update({
         where: { key: row.key },
@@ -120,7 +116,7 @@ export async function GET() {
     const auth = await requireIntegrationManage();
     if (auth.error) return auth.error;
 
-    await migrateLegacyPlaintextCredentials().catch(() => {});
+    await migrateLegacyPlaintextCredentials();
     const keys = await prisma.platformSetting.findMany({
       where: {
         key: {
@@ -172,7 +168,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validationErr }, { status: 400 });
     }
 
-    await migrateLegacyPlaintextCredentials().catch(() => {});
+    await migrateLegacyPlaintextCredentials();
 
     let {
       searchConsoleSiteUrl,
@@ -191,7 +187,7 @@ export async function POST(req: NextRequest) {
       const storedTokenRaw = (await prisma.platformSetting.findUnique({ where: { key: 'seo_meta_access_token' } }))?.value;
       const targetToken = (metaAccessToken && !String(metaAccessToken).includes('••••'))
         ? String(metaAccessToken).trim()
-        : (storedTokenRaw ? decryptSecret(storedTokenRaw) || storedTokenRaw : undefined);
+        : readEncryptedSecretOnly(storedTokenRaw);
 
       if (!targetAct || !targetToken) {
         return NextResponse.json({ error: 'Meta Ad Account ID and Access Token are required to test connection.' }, { status: 400 });

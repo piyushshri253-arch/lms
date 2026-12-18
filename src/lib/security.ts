@@ -449,6 +449,27 @@ export function decryptSecret(cipherText: string): string {
   }
 }
 
+export function isEncryptedSecretFormat(value?: string | null): boolean {
+  return Boolean(value && /^[0-9a-f]{32}:[0-9a-f]{32}:[0-9a-f]+$/i.test(value.trim()));
+}
+
+/**
+ * Reads an encrypted stored credential strictly: fails closed if the value is unencrypted
+ * or cannot be decrypted (never silently falls back to plaintext).
+ */
+export function readEncryptedSecretOnly(storedValue?: string | null): string {
+  const trimmed = (storedValue || '').trim();
+  if (!trimmed) return '';
+  if (!isEncryptedSecretFormat(trimmed)) {
+    throw new Error('Stored credential is not encrypted; legacy plaintext migration required.');
+  }
+  const decrypted = decryptSecret(trimmed);
+  if (!decrypted) {
+    throw new Error('Failed to decrypt stored credential with configured ENCRYPTION_SECRET.');
+  }
+  return decrypted;
+}
+
 export function maskSecret(secret?: string | null): string {
   if (!secret) return '';
   return '••••••••';

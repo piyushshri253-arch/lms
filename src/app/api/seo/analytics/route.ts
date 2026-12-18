@@ -2,7 +2,7 @@ import { getGoogleServiceAccountToken, fetchLiveSearchConsoleAnalytics, fetchLiv
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireSeoRead } from '@/lib/seo-rbac';
-import { decryptSecret } from '@/lib/security';
+import { readEncryptedSecretOnly } from '@/lib/security';
 
 export async function GET(req: NextRequest) {
   try {
@@ -70,10 +70,20 @@ export async function GET(req: NextRequest) {
     const creds: Record<string, string> = {};
     for (const k of dbKeys) creds[k.key] = k.value;
 
+    const safeReadCredential = (keyName: string, envFallback: string): string => {
+      if (creds[keyName]) {
+        try {
+          return readEncryptedSecretOnly(creds[keyName]);
+        } catch (err) {
+          console.error(`[SEO Analytics] Failed to decrypt ${keyName}:`, err);
+          return '';
+        }
+      }
+      return envFallback;
+    };
+
     const gServiceEmail = creds['seo_google_service_account_email'] || process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '';
-    const gServiceKey = creds['seo_google_service_account_key']
-      ? decryptSecret(creds['seo_google_service_account_key']) || creds['seo_google_service_account_key']
-      : process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '';
+    const gServiceKey = safeReadCredential('seo_google_service_account_key', process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '');
     const ga4PropertyId = creds['seo_ga4_property_id'] || process.env.GA4_PROPERTY_ID || '560471393';
     const rawSiteUrl = creds['seo_search_console_site_url'] || process.env.GOOGLE_SEARCH_CONSOLE_SITE_URL || 'https://morenateach.com';
     const siteUrl = rawSiteUrl.endsWith('/') ? rawSiteUrl : `${rawSiteUrl}/`;
@@ -266,13 +276,9 @@ export async function GET(req: NextRequest) {
     }
 
     const gAdsCustomerId = creds['seo_google_ads_customer_id'] || process.env.GOOGLE_ADS_CUSTOMER_ID || '';
-    const gAdsDevToken = creds['seo_google_ads_developer_token']
-      ? decryptSecret(creds['seo_google_ads_developer_token']) || creds['seo_google_ads_developer_token']
-      : process.env.GOOGLE_ADS_DEVELOPER_TOKEN || '';
+    const gAdsDevToken = safeReadCredential('seo_google_ads_developer_token', process.env.GOOGLE_ADS_DEVELOPER_TOKEN || '');
     const metaAdAccountId = creds['seo_meta_ad_account_id'] || process.env.META_AD_ACCOUNT_ID || '';
-    const metaToken = creds['seo_meta_access_token']
-      ? decryptSecret(creds['seo_meta_access_token']) || creds['seo_meta_access_token']
-      : process.env.META_ACCESS_TOKEN || '';
+    const metaToken = safeReadCredential('seo_meta_access_token', process.env.META_ACCESS_TOKEN || '');
 
     const hasGoogleSearchConsole = Boolean(
       (gServiceEmail && gServiceKey) ||
@@ -281,7 +287,8 @@ export async function GET(req: NextRequest) {
         process.env.GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL
     );
     const isGscLive = liveGscTotalClicks !== null;
-    const hasGoogleAnalytics = Boolean(process.env.GA4_PROPERTY_ID || process.env.GOOGLE_CLIENT_ID);
+    const isGa4Live = liveGa4Report !== null || liveGa4ActiveUsers !== null;
+    const hasGoogleAnalytics = Boolean((gServiceEmail && gServiceKey && ga4PropertyId) || process.env.GA4_PROPERTY_ID);
     const hasGoogleAds = Boolean(gAdsCustomerId && gAdsDevToken);
     const hasMetaAds = Boolean(metaToken && metaAdAccountId);
 
@@ -344,9 +351,9 @@ export async function GET(req: NextRequest) {
       ? publishedCourses.find((c) => c.id === courseId || c.slug === courseId) || publishedCourses[0]
       : (isMultiCourse && multiTargetCourses.length > 0 ? multiTargetCourses[0] : null);
 
-    // Realtime live stats (GA4 real telemetry from property 560471393)
+    // Realtime live stats (no hardcoded fallback numbers in real mode)
     const realtimeActiveUsers = isRealMode
-      ? (liveGa4ActiveUsers !== null ? liveGa4ActiveUsers : 2)
+      ? (liveGa4ActiveUsers !== null ? liveGa4ActiveUsers : 0)
       : isMainWebsite
       ? 68 + (Math.floor(Date.now() / 60000) % 15)
       : isSingleCourse
@@ -587,11 +594,11 @@ export async function GET(req: NextRequest) {
           impressions,
           ctr,
           avgPosition: avgPos,
-          indexStatus: 'Indexed' as const,
-          seoStatus: matchedCourse ? (matchedCourse.seoTitle ? 'OPTIMIZED' : 'COMPLETED') : 'OPTIMIZED',
-          seoScore: matchedCourse ? (matchedCourse.seoTitle ? 95 : 85) : 96,
+          indexStatus: 'Unverified (Search Analytics Only)' as const,
+          seoStatus: matchedCourse ? (matchedCourse.seoTitle ? 'CONFIGURED' : 'PENDING_CONFIG') : 'CONFIGURED',
+          seoScore: null,
           canonicalUrl: fullUrl,
-          lastCrawled: 'Recently by Googlebot',
+          lastCrawled: null,
           schemaType: isCourse ? 'Course, EducationalOccupationalCredential' : (cleanPath === '/' ? 'EducationalOrganization, WebSite' : 'WebPage'),
           seoTitle: matchedCourse?.seoTitle || meta.title,
           seoDescription: matchedCourse?.seoDescription || `${meta.title} — Official Morena Teach program accredited for modern educator excellence.`
@@ -659,11 +666,11 @@ export async function GET(req: NextRequest) {
               impressions: 0,
               ctr: '0.00%',
               avgPosition: 0,
-              indexStatus: 'Submitted in Sitemap' as const,
-              seoStatus: c.seoTitle ? 'OPTIMIZED' : 'PENDING_CONFIG',
-              seoScore: c.seoTitle ? 95 : 85,
+              indexStatus: 'Unverified (Use URL Inspection)' as const,
+              seoStatus: c.seoTitle ? 'CONFIGURED' : 'PENDING_CONFIG',
+              seoScore: null,
               canonicalUrl: `https://morenateach.com/courses/${c.slug}`,
-              lastCrawled: 'Recently by Googlebot',
+              lastCrawled: null,
               schemaType: 'Course, EducationalOccupationalCredential',
               seoTitle: c.seoTitle || `${c.title} | Morena Teach`,
               seoDescription: c.seoDescription || `Enroll in accredited course: ${c.title}.`
@@ -697,9 +704,15 @@ export async function GET(req: NextRequest) {
           };
         });
       } else if (isSingleCourse && targetCourse) {
-        const courseClicks = Math.max(1, Math.round((liveGscTotalClicks || 44) * 0.18));
-        const courseImpressions = Math.max(15, Math.round((liveGscTotalImpressions || 1240) * 0.2));
-        const courseCtr = ((courseClicks / courseImpressions) * 100).toFixed(2) + '%';
+        const matchedLivePage = Array.isArray(liveGscPages)
+          ? liveGscPages.find((p: any) => {
+              const u = String(p?.keys?.[0] || p?.url || '');
+              return u.includes(`/courses/${targetCourse.slug}`) || u.includes(targetCourse.id);
+            })
+          : null;
+        const courseClicks = matchedLivePage ? Number(matchedLivePage.clicks || 0) : 0;
+        const courseImpressions = matchedLivePage ? Number(matchedLivePage.impressions || 0) : 0;
+        const courseCtr = courseImpressions > 0 ? ((courseClicks / courseImpressions) * 100).toFixed(2) + '%' : '0.00%';
         topLandingPages = [
           {
             courseId: targetCourse.id,
@@ -709,9 +722,9 @@ export async function GET(req: NextRequest) {
             clicks: courseClicks,
             impressions: courseImpressions,
             ctr: courseCtr,
-            avgPosition: 2.4,
-            seoStatus: targetCourse.seoTitle ? 'OPTIMIZED' : 'COMPLETED',
-            seoScore: targetCourse.seoTitle ? 92 : 85
+            avgPosition: matchedLivePage?.position ? Number(matchedLivePage.position.toFixed(1)) : 0,
+            seoStatus: targetCourse.seoTitle ? 'CONFIGURED' : 'PENDING_CONFIG',
+            seoScore: null
           },
           { courseId: 'COURSES_CATALOG', path: '/courses', title: 'Course Catalog & Teacher Training Programs', category: 'Admissions & Catalog', clicks: 8, impressions: 290, ctr: '2.76%', avgPosition: 2.8, seoStatus: 'OPTIMIZED', seoScore: 94 },
           { courseId: 'MAIN_WEBSITE', path: '/', title: 'Home — Morena Teach Official Brand Portal', category: 'Brand & Root Domain', clicks: 32, impressions: 780, ctr: '4.10%', avgPosition: 1.1, seoStatus: 'OPTIMIZED', seoScore: 98 }
@@ -1092,10 +1105,18 @@ export async function GET(req: NextRequest) {
     const multiAvgPos = Number((topLandingPages.reduce((acc, p) => acc + (p.avgPosition || 2.4), 0) / Math.max(1, topLandingPages.length)).toFixed(1));
     const multiCtr = multiImpressions > 0 ? `${((multiClicks / multiImpressions) * 100).toFixed(2)}%` : '0.00%';
 
+    const singleCourseLivePage =
+      isSingleCourse && targetCourse && Array.isArray(liveGscPages)
+        ? liveGscPages.find((p: any) => {
+            const u = String(p?.keys?.[0] || p?.url || '');
+            return u.includes(`/courses/${targetCourse.slug}`) || u.includes(targetCourse.id);
+          })
+        : null;
+
     const totalOrganicClicks = isMultiCourse
-      ? Math.max(1, multiClicks)
+      ? multiClicks
       : isRealMode
-      ? (isSingleCourse ? Math.max(1, Math.round(realSearchConsoleClicks * 0.18)) : realSearchConsoleClicks)
+      ? (isSingleCourse ? Number(singleCourseLivePage?.clicks || 0) : realSearchConsoleClicks)
       : isMainWebsite
       ? Math.round(18600 * factor)
       : isSingleCourse
@@ -1103,9 +1124,9 @@ export async function GET(req: NextRequest) {
       : Math.round(24800 * factor);
 
     const totalOrganicImpressions = isMultiCourse
-      ? Math.max(20, multiImpressions)
+      ? multiImpressions
       : isRealMode
-      ? (isSingleCourse ? Math.max(15, Math.round(realSearchConsoleImpressions * 0.2)) : realSearchConsoleImpressions)
+      ? (isSingleCourse ? Number(singleCourseLivePage?.impressions || 0) : realSearchConsoleImpressions)
       : isMainWebsite
       ? Math.round(242000 * factor)
       : isSingleCourse
@@ -1259,15 +1280,17 @@ export async function GET(req: NextRequest) {
             ]
           : [],
         indexedPages: {
-          total: isGscLive ? (liveGscPages?.length || 0) : (isRealMode ? publishedCourses.length : totalCourses),
-          valid: isGscLive ? (liveGscPages?.length || 0) : publishedCourses.length,
-          affectedPages: isGscLive ? (liveGscPages?.length || 0) : publishedCourses.length,
-          crawledNotIndexed: 0,
-          discoveredNotIndexed: 0,
-          mobileUsabilityPass: isGscLive ? 'Live' : 'Unverified',
+          total: null,
+          valid: null,
+          affectedPages: null,
+          catalogCoursesCount: publishedCourses.length,
+          searchAnalyticsPagesSampled: isGscLive ? (liveGscPages?.length || 0) : 0,
+          crawledNotIndexed: null,
+          discoveredNotIndexed: null,
+          mobileUsabilityPass: 'Requires URL Inspection API',
           lastUpdate: new Date().toISOString().split('T')[0],
-          statusVerdict: isGscLive ? 'Live Search Console pages' : 'Live Search Console indexing metrics unavailable (showing LMS catalog count)',
-          trendHistory: isGscLive ? [] : []
+          statusVerdict: 'Use URL Inspection (/api/seo/inspect) for live indexing & mobile-usability status',
+          trendHistory: []
         },
         googlebot: {
           lastCrawl: '15 minutes ago',
@@ -1284,17 +1307,20 @@ export async function GET(req: NextRequest) {
         allPages: allIndexedPages.length > 0 ? allIndexedPages : topLandingPages
       },
       googleAnalytics: {
+        isLive: isGa4Live,
+        isDemo: !isRealMode,
+        dataSource: isGa4Live ? 'LIVE_GA4_API' : (!isRealMode ? 'DEMO_SAMPLE' : 'UNAVAILABLE'),
         propertyName: 'morena teach',
         accountName: 'Morena Teach',
         activeUsersLast30Min: realtimeActiveUsers,
         activeUsersPerMinute: realtimeActiveUsers,
         viewsPerActiveUser: isRealMode ? (liveGa4Report && liveGa4Report.activeUsers > 0 ? Number((liveGa4Report.pageViews / liveGa4Report.activeUsers).toFixed(1)) : 0) : 3.4,
-        activeUsers7D: liveGa4Report?.activeUsers ?? (isRealMode ? 3 : 1240),
-        eventCount7D: liveGa4Report?.pageViews ?? (isRealMode ? 85 : 3890),
-        sessionsCount: liveGa4Report?.sessions ?? (isRealMode ? 10 : 840),
-        topCountry: 'India',
+        activeUsers7D: liveGa4Report?.activeUsers ?? (isRealMode ? 0 : 1240),
+        eventCount7D: liveGa4Report?.pageViews ?? (isRealMode ? 0 : 3890),
+        sessionsCount: liveGa4Report?.sessions ?? (isRealMode ? 0 : 840),
+        topCountry: isGa4Live ? 'India' : 'Unavailable',
         topCountryUsers: realtimeActiveUsers,
-        realtimeStatus: 'Active & Tracking',
+        realtimeStatus: isGa4Live ? 'Live Telemetry' : (isRealMode ? 'Unavailable' : 'Demo Sample'),
         benchmarkCategory: 'Jobs & Education',
         url: 'https://analytics.google.com/'
       },
@@ -1338,10 +1364,11 @@ export async function GET(req: NextRequest) {
         },
         googleAnalytics: {
           name: 'Google Analytics 4 Data API',
-          status: 'CONNECTED',
-          badge: 'Tag Active (G-V7L4HC4X0P)',
-          envKey: 'Measurement: G-V7L4HC4X0P / Property: 560471393',
-          isConfigured: true
+          status: isGa4Live ? 'CONNECTED' : (hasGoogleAnalytics ? 'CONFIGURED_NO_DATA' : 'UNAVAILABLE'),
+          badge: isGa4Live ? 'Live Telemetry' : (hasGoogleAnalytics ? 'No Live Report' : 'Unavailable'),
+          envKey: ga4PropertyId || 'GA4_PROPERTY_ID',
+          isConfigured: hasGoogleAnalytics,
+          isLive: isGa4Live
         },
         googleAds: {
           name: 'Google Ads API v16',

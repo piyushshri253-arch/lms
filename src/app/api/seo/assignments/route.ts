@@ -509,24 +509,37 @@ export async function PUT(req: NextRequest) {
         { status: 403 }
       );
     }
-    if (!isManager && specialistId && specialistId !== prev.specialistId) {
-      return NextResponse.json(
-        { error: 'Forbidden: Only SEO Managers can reassign tasks.' },
-        { status: 403 }
-      );
+    if (!isManager) {
+      const attemptedManagerEdit =
+        (title !== undefined && title !== prev.title) ||
+        (instructions !== undefined && instructions !== prev.instructions) ||
+        (priority !== undefined && priority !== prev.priority) ||
+        (taskType !== undefined && taskType !== prev.taskType) ||
+        (targetDueDate !== undefined && targetDueDate !== prev.targetDueDate) ||
+        (targetUrl !== undefined && targetUrl !== prev.targetUrl) ||
+        (specialistId !== undefined && specialistId !== prev.specialistId) ||
+        (specialistName !== undefined && specialistName !== prev.specialistName) ||
+        (specialistEmail !== undefined && specialistEmail !== prev.specialistEmail);
+
+      if (attemptedManagerEdit) {
+        return NextResponse.json(
+          { error: 'Forbidden: Specialists can only update status, progress, notes, and deliverableLink.' },
+          { status: 403 }
+        );
+      }
     }
 
     const updatedAssignment: SeoTaskAssignment = {
       ...prev,
-      title: title?.trim() || prev.title,
-      instructions: instructions !== undefined ? instructions : prev.instructions,
-      priority: priority || prev.priority,
-      taskType: taskType || prev.taskType,
-      targetDueDate: targetDueDate || prev.targetDueDate,
-      targetUrl: targetUrl !== undefined ? targetUrl : prev.targetUrl,
-      specialistId: specialistId || prev.specialistId,
-      specialistName: specialistName || prev.specialistName,
-      specialistEmail: specialistEmail || prev.specialistEmail,
+      title: isManager ? (title?.trim() || prev.title) : prev.title,
+      instructions: isManager && instructions !== undefined ? instructions : prev.instructions,
+      priority: isManager && priority ? priority : prev.priority,
+      taskType: isManager && taskType ? taskType : prev.taskType,
+      targetDueDate: isManager && targetDueDate ? targetDueDate : prev.targetDueDate,
+      targetUrl: isManager && targetUrl !== undefined ? targetUrl : prev.targetUrl,
+      specialistId: isManager && specialistId ? specialistId : prev.specialistId,
+      specialistName: isManager && specialistName ? specialistName : prev.specialistName,
+      specialistEmail: isManager && specialistEmail ? specialistEmail : prev.specialistEmail,
       status: status || prev.status,
       progress:
         typeof progress === 'number'

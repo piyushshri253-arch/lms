@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireSeoRead } from '@/lib/seo-rbac';
 import { getGoogleServiceAccountToken } from '@/lib/google-search-console';
-import { decryptSecret } from '@/lib/security';
+import { readEncryptedSecretOnly } from '@/lib/security';
 
 export async function POST(req: NextRequest) {
   try {
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
       process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL ||
       '';
     const rawPrivateKey = keyMap['seo_google_service_account_key']
-      ? decryptSecret(keyMap['seo_google_service_account_key']) || keyMap['seo_google_service_account_key']
+      ? readEncryptedSecretOnly(keyMap['seo_google_service_account_key'])
       : process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '';
     const privateKey = rawPrivateKey.replace(/\\n/g, '\n').trim();
 

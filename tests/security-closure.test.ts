@@ -27,6 +27,8 @@ import {
 import {
   encryptSecret,
   decryptSecret,
+  readEncryptedSecretOnly,
+  isEncryptedSecretFormat,
 } from '../src/lib/security';
 import {
   isStrictTenantMatch,
@@ -301,19 +303,33 @@ async function run() {
   const encryptedCred = encryptSecret(rawMetaToken);
   assert(!encryptedCred.includes(rawMetaToken), 'Encrypted credential must not contain plaintext token');
   assert.strictEqual(decryptSecret(encryptedCred), rawMetaToken);
-  assert(/^[0-9a-f]{32}:[0-9a-f]{32}:[0-9a-f]+$/i.test(encryptedCred), 'Encrypted credential must use iv:tag:hex format');
-  console.log('[PASS] MTL-SEC-005.1: Integration credential auth (Super Admin / integrations.manage) & encryption verified.');
+  assert(isEncryptedSecretFormat(encryptedCred), 'Encrypted credential must use iv:tag:hex format');
+  assert.strictEqual(readEncryptedSecretOnly(encryptedCred), rawMetaToken);
+  assert.throws(
+    () => readEncryptedSecretOnly('plaintext-legacy-secret'),
+    /not encrypted/
+  );
+  assert.throws(
+    () => readEncryptedSecretOnly('00'.repeat(16) + ':' + '00'.repeat(16) + ':deadbeef'),
+    /Failed to decrypt/
+  );
+  console.log('[PASS] MTL-SEC-005.1: Integration credential auth, encryption & fail-closed readEncryptedSecretOnly verified.');
 
   // -----------------------------------------------------------------------
-  // MTL-DATA-001 & MTL-SEC-006/007 Static Regression Guards (CI-verifiable)
+  // MTL-DATA-001 & MTL-SEC-006/007 Regression Guards (CI-verifiable)
   // -----------------------------------------------------------------------
   const rootDir = path.resolve(__dirname, '..');
   const analyticsSrc = fs.readFileSync(path.join(rootDir, 'src/app/api/seo/analytics/route.ts'), 'utf8');
   assert(analyticsSrc.includes('isLive: isGscLive'), 'analytics/route.ts must expose googleSeo.isLive');
+  assert(analyticsSrc.includes('isLive: isGa4Live'), 'analytics/route.ts must expose googleAnalytics.isLive');
   assert(!analyticsSrc.includes("verificationBadge: 'Verified Live Property'"), 'analytics/route.ts must not hardcode Verified Live Property');
+  assert(!analyticsSrc.includes('Recently by Googlebot'), 'analytics/route.ts must not fabricate crawl timestamps from Search Analytics');
+  assert(!/\*\s*0\.18\b/.test(analyticsSrc), 'analytics/route.ts must not estimate course clicks as 18% of domain total');
+  assert(!/\*\s*0\.2\b/.test(analyticsSrc), 'analytics/route.ts must not estimate course impressions as 20% of domain total');
 
   const analyticsViewSrc = fs.readFileSync(path.join(rootDir, 'src/components/seo/SeoAnalyticsView.tsx'), 'utf8');
   assert(!analyticsViewSrc.includes('<span>100% Real Live Google Data (GA4 + GSC)</span>'), 'SeoAnalyticsView.tsx must not unconditionally claim 100% Real Live Google Data');
+  assert(analyticsViewSrc.includes('googleAnalytics?.isLive'), 'SeoAnalyticsView.tsx must check googleAnalytics.isLive separately');
 
   const notifSrc = fs.readFileSync(path.join(rootDir, 'src/app/api/seo/notifications/route.ts'), 'utf8');
   assert(!notifSrc.includes('348 Pages Indexed'), 'notifications/route.ts must not contain fabricated 348 Pages Indexed');
@@ -322,8 +338,12 @@ async function run() {
   const keysSrc = fs.readFileSync(path.join(rootDir, 'src/app/api/seo/keys/route.ts'), 'utf8');
   assert(!keysSrc.includes('access_token=${'), 'keys/route.ts must not pass Meta access_token in URL query string');
   assert(keysSrc.includes('migrateLegacyPlaintextCredentials'), 'keys/route.ts must include plaintext credential migration');
+  assert(!keysSrc.includes('migrateLegacyPlaintextCredentials().catch'), 'keys/route.ts must not swallow migration errors');
 
-  console.log('[PASS] MTL-DATA-001.1: Analytics isLive flag, UI status badge & notification honesty verified.');
+  const courseDetailSrc = fs.readFileSync(path.join(rootDir, 'src/app/api/seo/courses/[id]/route.ts'), 'utf8');
+  assert(courseDetailSrc.includes('isSpecialistAssignedToCourse'), 'courses/[id]/route.ts GET and PUT must check assignment/manager permission');
+
+  console.log('[PASS] MTL-DATA-001.1: Separate GSC/GA4 isLive flags, no estimated course metrics & notification honesty verified.');
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

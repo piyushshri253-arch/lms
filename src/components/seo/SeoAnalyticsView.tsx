@@ -200,18 +200,49 @@ export function SeoAnalyticsView({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Live vs Unavailable / Fallback Status Badge */}
-            {analyticsData?.googleSeo?.isLive ? (
-              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Live Google Data (GA4 + GSC)</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                <span>{analyticsData?.googleSeo?.isDemo ? 'Demo / Sample Data' : 'Live Google API Unavailable (Fallback)'}</span>
-              </div>
-            )}
+            {/* Independent GSC & GA4 Live Status Badges */}
+            <div
+              className={`flex items-center gap-2 px-3 py-2 rounded-2xl border text-xs font-bold shadow-2xs ${
+                analyticsData?.googleSeo?.isLive
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  analyticsData?.googleSeo?.isLive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                }`}
+              />
+              <span>
+                GSC:{' '}
+                {analyticsData?.googleSeo?.isLive
+                  ? 'Live'
+                  : analyticsData?.googleSeo?.isDemo
+                  ? 'Demo Sample'
+                  : 'Unavailable'}
+              </span>
+            </div>
+            <div
+              className={`flex items-center gap-2 px-3 py-2 rounded-2xl border text-xs font-bold shadow-2xs ${
+                analyticsData?.googleAnalytics?.isLive
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  analyticsData?.googleAnalytics?.isLive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                }`}
+              />
+              <span>
+                GA4:{' '}
+                {analyticsData?.googleAnalytics?.isLive
+                  ? 'Live'
+                  : analyticsData?.googleAnalytics?.isDemo
+                  ? 'Demo Sample'
+                  : 'Unavailable'}
+              </span>
+            </div>
 
             {/* Export Actions */}
             <button

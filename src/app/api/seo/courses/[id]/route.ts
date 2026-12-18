@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { requireSeoRead } from '@/lib/seo-rbac';
+import { requireSeoRead, isSpecialistAssignedToCourse } from '@/lib/seo-rbac';
 
 export async function GET(
   req: NextRequest,
@@ -9,6 +9,7 @@ export async function GET(
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
 
     const { id } = await params;
     const course = await prisma.course.findFirst({
@@ -29,6 +30,14 @@ export async function GET(
 
     if (!course) {
       return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+    }
+
+    const canAccess = await isSpecialistAssignedToCourse(actor, course.id);
+    if (!canAccess) {
+      return NextResponse.json(
+        { error: 'Forbidden: You can only view course SEO details for courses assigned to you.' },
+        { status: 403 }
+      );
     }
 
     let keywords: string[] = [];
@@ -175,6 +184,10 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireSeoRead();
+    if (auth.error) return auth.error;
+    const actor = auth.actor;
+
     const { id } = await params;
     const body = await req.json();
     const {
@@ -201,6 +214,14 @@ export async function PUT(
 
     if (!course) {
       return NextResponse.json({ error: 'Course not found' }, { status: 404 });
+    }
+
+    const canEdit = await isSpecialistAssignedToCourse(actor, course.id);
+    if (!canEdit) {
+      return NextResponse.json(
+        { error: 'Forbidden: You are not authorized to modify SEO settings for this course.' },
+        { status: 403 }
+      );
     }
 
     const cleanKeywords: string[] = Array.isArray(keywords)
