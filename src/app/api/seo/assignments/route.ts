@@ -169,7 +169,13 @@ export async function GET(req: NextRequest) {
       issueKey: item.issueKey || `SEO-${101 + index}`
     }));
 
-    return NextResponse.json({ success: true, assignments: normalized });
+    const scopedAssignments = hasSeoManagerAccess(actor)
+      ? normalized
+      : normalized.filter(
+          (a) => a.specialistId === actor.id || a.specialistEmail === actor.email
+        );
+
+    return NextResponse.json({ success: true, assignments: scopedAssignments });
   } catch (err: any) {
     console.error('[SEO Assignments GET Error]:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });

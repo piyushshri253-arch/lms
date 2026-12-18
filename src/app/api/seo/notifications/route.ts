@@ -60,16 +60,26 @@ export async function GET(req: NextRequest) {
       } catch {}
     }
 
-    // Notification A: Real Google Search Console 348 Indexed Pages
+    // Notification A: Honest Search Console Configuration Status (no fabricated 348/1.04K claims)
+    const gscConfigured = await prisma.platformSetting.findFirst({
+      where: {
+        key: { in: ['seo_google_service_account_key', 'seo_google_refresh_token'] }
+      },
+      select: { key: true }
+    });
     liveNotifications.push({
-      id: 'notif-gsc-indexed',
+      id: 'notif-gsc-status',
       category: 'INDEXING',
-      title: 'Google Search Console: 348 Pages Indexed',
-      desc: '348 pages successfully served on Google Search for morenateach.com with 1.04K impressions.',
-      time: '3 hours ago',
-      unread: true,
-      priority: 'HIGH',
-      targetNav: 'Search Console'
+      title: gscConfigured
+        ? 'Google Search Console API Configured'
+        : 'Google Search Console API Not Connected',
+      desc: gscConfigured
+        ? 'Use the Search Console Inspector to query live Google URL inspection and sitemap status.'
+        : 'Configure Service Account credentials in SEO Settings to enable live URL inspection and telemetry.',
+      time: 'Live status',
+      unread: !gscConfigured,
+      priority: gscConfigured ? 'NORMAL' : 'HIGH',
+      targetNav: gscConfigured ? 'Search Console' : 'Settings'
     });
 
     // Notification B: Real LMS Course SEO Optimization
@@ -87,16 +97,16 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Notification C: Real Ads & PPC Campaigns
+    // Notification C: Real LMS Course Count & Team Allocation from DB (no fabricated ad counts)
     liveNotifications.push({
-      id: 'notif-ads-running',
-      category: 'ADS',
-      title: 'Google & Meta Ads: 3 Active Campaigns',
-      desc: '3 advertising campaigns active across Early Childhood Care and Web Development courses.',
-      time: 'Today',
-      unread: true,
-      priority: 'MEDIUM',
-      targetNav: 'Meta & PPC Ads'
+      id: 'notif-catalog-seo',
+      category: 'COURSE',
+      title: `${publishedCourses.length} Recent LMS Courses Available for SEO`,
+      desc: 'Review course metadata, canonical URLs, and schema markup in Website Pages.',
+      time: 'Live status',
+      unread: false,
+      priority: 'NORMAL',
+      targetNav: 'Website Pages'
     });
 
     // Notification D: Team Allocation & Work Progress
@@ -104,26 +114,14 @@ export async function GET(req: NextRequest) {
       liveNotifications.push({
         id: 'notif-team-specialists',
         category: 'TEAM',
-        title: `${teamMembers.length} SEO Specialists Active`,
-        desc: 'Specialists delegated across 10 course portfolios with 19% average task execution rate.',
-        time: 'Yesterday',
+        title: `${teamMembers.length} SEO Team Accounts Active`,
+        desc: 'Manage specialist assignments and task progress in the SEO Team & Tasks workspace.',
+        time: 'Live status',
         unread: false,
         priority: 'NORMAL',
         targetNav: 'SEO Team'
       });
     }
-
-    // Notification E: Domain Authority Verification
-    liveNotifications.push({
-      id: 'notif-domain-verified',
-      category: 'DOMAIN',
-      title: 'Domain Ownership Verified',
-      desc: 'DNS TXT and Google Search Console property verified for https://morenateach.com.',
-      time: '2 days ago',
-      unread: false,
-      priority: 'NORMAL',
-      targetNav: 'Overview'
-    });
 
     return NextResponse.json({
       success: true,
@@ -134,19 +132,10 @@ export async function GET(req: NextRequest) {
     console.error('[SEO Notifications API Error]:', error);
     return NextResponse.json({
       success: false,
-      notifications: [
-        {
-          id: 'notif-gsc-default',
-          category: 'INDEXING',
-          title: 'Google Search Console: 348 Pages Indexed',
-          desc: 'Verified on https://morenateach.com with 1.04K impressions.',
-          time: '3 hours ago',
-          unread: true,
-          targetNav: 'Search Console'
-        }
-      ],
-      unreadCount: 1
-    });
+      notifications: [],
+      unreadCount: 0,
+      error: error?.message || 'Failed to load notifications'
+    }, { status: 500 });
   }
 }
 

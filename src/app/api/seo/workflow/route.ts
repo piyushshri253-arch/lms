@@ -12,12 +12,21 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
 
     const { searchParams } = new URL(req.url);
     const courseId = searchParams.get('courseId');
 
     if (!courseId) {
       return NextResponse.json({ error: 'courseId is required' }, { status: 400 });
+    }
+
+    const canAccess = await isSpecialistAssignedToCourse(actor, courseId);
+    if (!canAccess) {
+      return NextResponse.json(
+        { error: 'Forbidden: You can only view workflow for courses assigned to you.' },
+        { status: 403 }
+      );
     }
 
     const workflow = await getCourseSeoWorkflow(courseId);

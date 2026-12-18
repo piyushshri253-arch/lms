@@ -274,7 +274,13 @@ export async function GET(req: NextRequest) {
       ? decryptSecret(creds['seo_meta_access_token']) || creds['seo_meta_access_token']
       : process.env.META_ACCESS_TOKEN || '';
 
-    const hasGoogleSearchConsole = Boolean(siteUrl || process.env.GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL || process.env.GOOGLE_CLIENT_ID);
+    const hasGoogleSearchConsole = Boolean(
+      (gServiceEmail && gServiceKey) ||
+        creds['seo_google_refresh_token'] ||
+        creds['seo_google_access_token'] ||
+        process.env.GOOGLE_SEARCH_CONSOLE_CLIENT_EMAIL
+    );
+    const isGscLive = liveGscTotalClicks !== null;
     const hasGoogleAnalytics = Boolean(process.env.GA4_PROPERTY_ID || process.env.GOOGLE_CLIENT_ID);
     const hasGoogleAds = Boolean(gAdsCustomerId && gAdsDevToken);
     const hasMetaAds = Boolean(metaToken && metaAdAccountId);
@@ -1038,20 +1044,21 @@ export async function GET(req: NextRequest) {
     const estimatedRevenue = totalConversions * coursePrice;
     const blendedRoas = totalAdSpend > 0 ? Number((estimatedRevenue / totalAdSpend).toFixed(2)) : (isRealMode ? 0 : 4.2);
 
-    // Verified Google Search Console Data for https://morenateach.com/
-    let realSearchConsoleClicks = 43;
-    let realSearchConsoleImpressions = 1040;
-    let realSearchConsolePosition = 24.8;
-    let realSearchConsoleCtr = '4.1%';
+    // Google Search Console Data: never fabricate live metrics when API has not returned live data
+    let realSearchConsoleClicks = 0;
+    let realSearchConsoleImpressions = 0;
+    let realSearchConsolePosition = 0;
+    let realSearchConsoleCtr = '0.00%';
 
     if (liveGscTotalClicks !== null) {
       realSearchConsoleClicks = liveGscTotalClicks;
-      realSearchConsoleImpressions = liveGscTotalImpressions || 1040;
-      realSearchConsolePosition = liveGscAvgPos !== null ? liveGscAvgPos : 24.8;
+      realSearchConsoleImpressions = liveGscTotalImpressions ?? 0;
+      realSearchConsolePosition = liveGscAvgPos !== null ? liveGscAvgPos : 0;
       realSearchConsoleCtr = realSearchConsoleImpressions > 0
         ? `${((realSearchConsoleClicks / realSearchConsoleImpressions) * 100).toFixed(2)}%`
-        : '4.1%';
-    } else {
+        : '0.00%';
+    } else if (!isRealMode) {
+      // Explicit DEMO mode sample data only
       if (range === '7D') {
         realSearchConsoleClicks = 4;
         realSearchConsoleImpressions = 82;
@@ -1073,7 +1080,6 @@ export async function GET(req: NextRequest) {
         realSearchConsoleCtr = '0.00%';
         realSearchConsolePosition = 25.4;
       } else {
-        // 90D / 3 Months default
         realSearchConsoleClicks = 43;
         realSearchConsoleImpressions = 1040;
         realSearchConsoleCtr = '4.1%';
@@ -1216,74 +1222,52 @@ export async function GET(req: NextRequest) {
           : publishedCourses.slice(0, 4).map((c) => `${c.title.slice(0, 28)} online course`)
       },
       googleSeo: {
-        propertyUrl: 'https://morenateach.com/',
-        resourceId: 'https://morenateach.com/',
-        searchConsoleUrl: 'https://search.google.com/search-console?utm_source=about-page&resource_id=https://morenateach.com/',
-        isVerified: true,
-        verificationBadge: 'Verified Live Property',
+        isLive: isGscLive,
+        isDemo: !isRealMode,
+        dataSource: isGscLive ? 'LIVE_GSC_API' : (!isRealMode ? 'DEMO_SAMPLE' : 'UNAVAILABLE'),
+        propertyUrl: rawSiteUrl,
+        resourceId: rawSiteUrl,
+        searchConsoleUrl: `https://search.google.com/search-console?resource_id=${encodeURIComponent(rawSiteUrl)}`,
+        isVerified: isGscLive,
+        verificationBadge: isGscLive ? 'Verified Live Property' : (!isRealMode ? 'Demo Sample Data' : 'Live GSC Unavailable'),
         totalClicks: totalOrganicClicks,
-        clicksGrowth: isRealMode ? `+100% (${realSearchConsoleClicks} Live Search Clicks)` : '+28.4%',
+        clicksGrowth: isGscLive ? `${realSearchConsoleClicks} Live Search Clicks` : (!isRealMode ? '+28.4% (Demo)' : 'Unavailable'),
         totalImpressions: totalOrganicImpressions,
-        impressionsGrowth: isRealMode ? `+${realSearchConsoleImpressions >= 1000 ? (realSearchConsoleImpressions / 1000).toFixed(1) + 'K' : realSearchConsoleImpressions} Verified Impressions` : '+39.8%',
-        avgCtr: isMultiCourse ? multiCtr : isRealMode ? (isSingleCourse ? `${((totalOrganicClicks / (totalOrganicImpressions || 1)) * 100).toFixed(2)}%` : realSearchConsoleCtr) : `${Number(((totalOrganicClicks / (totalOrganicImpressions || 1)) * 100).toFixed(2))}%`,
-        avgPosition: isMultiCourse ? multiAvgPos : isRealMode ? (isSingleCourse ? 2.4 : realSearchConsolePosition) : targetCourse ? 2.6 : 18.6,
-        positionImprovement: isRealMode ? '-2.4' : '-2.3',
+        impressionsGrowth: isGscLive ? `${realSearchConsoleImpressions} Live Impressions` : (!isRealMode ? '+39.8% (Demo)' : 'Unavailable'),
+        avgCtr: isMultiCourse ? multiCtr : isRealMode ? (isGscLive ? realSearchConsoleCtr : '0.00%') : `${Number(((totalOrganicClicks / (totalOrganicImpressions || 1)) * 100).toFixed(2))}%`,
+        avgPosition: isMultiCourse ? multiAvgPos : isRealMode ? (isGscLive ? realSearchConsolePosition : 0) : targetCourse ? 2.6 : 18.6,
+        positionImprovement: isGscLive ? 'Live' : (!isRealMode ? '-2.3 (Demo)' : 'N/A'),
         searchConsole: {
-          property: 'https://morenateach.com/',
-          resourceId: 'https://morenateach.com/',
-          consoleUrl: 'https://search.google.com/search-console?utm_source=about-page&resource_id=https://morenateach.com/',
+          property: rawSiteUrl,
+          resourceId: rawSiteUrl,
+          consoleUrl: `https://search.google.com/search-console?resource_id=${encodeURIComponent(rawSiteUrl)}`,
           totalClicks: realSearchConsoleClicks,
           totalImpressions: realSearchConsoleImpressions,
           avgCtr: realSearchConsoleCtr,
           avgPosition: realSearchConsolePosition,
-          status: 'VERIFIED',
-          sitemap: 'https://morenateach.com/sitemap.xml',
-          sitemapStatus: 'Success'
+          status: isGscLive ? 'CONNECTED_LIVE' : (hasGoogleSearchConsole ? 'NO_DATA_OR_ERROR' : 'UNAVAILABLE'),
+          sitemap: `${rawSiteUrl.replace(/\/$/, '')}/sitemap.xml`,
+          sitemapStatus: isGscLive ? 'Connected' : 'Unverified'
         },
-        sitemaps: [
-          {
-            url: 'https://morenateach.com/sitemap.xml',
-            type: 'Sitemap index',
-            submitted: '2026-08-14',
-            lastRead: '2026-11-15',
-            status: 'Success',
-            discoveredUrls: 24
-          }
-        ],
+        sitemaps: isGscLive
+          ? [
+              {
+                url: `${rawSiteUrl.replace(/\/$/, '')}/sitemap.xml`,
+                type: 'Sitemap index',
+                status: 'Connected'
+              }
+            ]
+          : [],
         indexedPages: {
-          total: isMultiCourse ? multiTargetCourses.length : (isRealMode ? 348 : (allIndexedPages.length > 0 ? allIndexedPages.length : totalCourses)),
-          valid: isMultiCourse ? multiTargetCourses.length : (isRealMode ? 348 : (allIndexedPages.length > 0 ? allIndexedPages.filter((p: any) => p.indexStatus === 'Indexed').length : publishedCourses.length)),
-          affectedPages: isMultiCourse ? multiTargetCourses.length : (isRealMode ? 348 : 348),
+          total: isGscLive ? (liveGscPages?.length || 0) : (isRealMode ? publishedCourses.length : totalCourses),
+          valid: isGscLive ? (liveGscPages?.length || 0) : publishedCourses.length,
+          affectedPages: isGscLive ? (liveGscPages?.length || 0) : publishedCourses.length,
           crawledNotIndexed: 0,
-          discoveredNotIndexed: 4,
-          mobileUsabilityPass: '100%',
-          lastUpdate: '11/13/26',
-          statusVerdict: 'These pages can be served on Google',
-          trendHistory: [
-            { date: '8/18/26', count: 312 },
-            { date: '8/22/26', count: 314 },
-            { date: '8/26/26', count: 314 },
-            { date: '8/30/26', count: 314 },
-            { date: '9/03/26', count: 310 },
-            { date: '9/07/26', count: 310 },
-            { date: '9/11/26', count: 308 },
-            { date: '9/15/26', count: 306 },
-            { date: '9/19/26', count: 306 },
-            { date: '9/23/26', count: 312 },
-            { date: '9/27/26', count: 308 },
-            { date: '10/01/26', count: 308 },
-            { date: '10/05/26', count: 308 },
-            { date: '10/09/26', count: 308 },
-            { date: '10/13/26', count: 345 },
-            { date: '10/17/26', count: 348 },
-            { date: '10/21/26', count: 348 },
-            { date: '10/25/26', count: 348 },
-            { date: '10/29/26', count: 348 },
-            { date: '11/02/26', count: 348 },
-            { date: '11/06/26', count: 348 },
-            { date: '11/10/26', count: 348 },
-            { date: '11/13/26', count: 348 }
-          ]
+          discoveredNotIndexed: 0,
+          mobileUsabilityPass: isGscLive ? 'Live' : 'Unverified',
+          lastUpdate: new Date().toISOString().split('T')[0],
+          statusVerdict: isGscLive ? 'Live Search Console pages' : 'Live Search Console indexing metrics unavailable (showing LMS catalog count)',
+          trendHistory: isGscLive ? [] : []
         },
         googlebot: {
           lastCrawl: '15 minutes ago',

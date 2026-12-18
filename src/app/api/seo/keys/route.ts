@@ -5,8 +5,39 @@ import { encryptSecret, decryptSecret } from '@/lib/security';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_ACTIONS = new Set(['SAVE', 'TEST_META']);
+const SENSITIVE_CREDENTIAL_KEYS = [
+  'seo_google_service_account_key',
+  'seo_google_ads_developer_token',
+  'seo_meta_access_token'
+] as const;
 
-function validateCredentialInputs(body: Record<string, any>): string | null {
+function isEncryptedFormat(val: string): boolean {
+  return /^[0-9a-f]{32}:[0-9a-f]{32}:[0-9a-f]+$/i.test(val.trim());
+}
+
+/**
+ * Migrates any legacy plaintext sensitive credentials in PlatformSetting to AES-256-GCM ciphertext.
+ */
+async function migrateLegacyPlaintextCredentials(): Promise<number> {
+  let migrated = 0;
+  const rows = await prisma.platformSetting.findMany({
+    where: { key: { in: [...SENSITIVE_CREDENTIAL_KEYS] } }
+  });
+  for (const row of rows) {
+    const val = (row.value || '').trim();
+    if (val && !isEncryptedFormat(val)) {
+      const encrypted = encryptSecret(val);
+      await prisma.platformSetting.update({
+        where: { key: row.key },
+        data: { value: encrypted }
+      });
+      migrated++;
+    }
+  }
+  return migrated;
+}
+
+function validateCredentialInputs(body: Record<string, unknown>): string | null {
   if (body.action !== undefined && !ALLOWED_ACTIONS.has(String(body.action))) {
     return `Unsupported action: ${String(body.action)}`;
   }
@@ -27,8 +58,23 @@ function validateCredentialInputs(body: Record<string, any>): string | null {
     !String(body.googleServiceAccountKey).includes('••••')
   ) {
     const rawKey = String(body.googleServiceAccountKey).trim();
-    if (!rawKey.includes('-----BEGIN') && !rawKey.startsWith('{')) {
-      return 'googleServiceAccountKey must be a valid Service Account JSON or PEM private key.';
+    if (rawKey.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawKey);
+        if (
+          typeof parsed.client_email !== 'string' ||
+          !EMAIL_REGEX.test(parsed.client_email) ||
+          typeof parsed.private_key !== 'string' ||
+          !parsed.private_key.includes('-----BEGIN') ||
+          !parsed.private_key.includes('-----END')
+        ) {
+          return 'googleServiceAccountKey JSON must include valid client_email and PEM private_key fields.';
+        }
+      } catch {
+        return 'googleServiceAccountKey JSON is malformed.';
+      }
+    } else if (!rawKey.includes('-----BEGIN') || !rawKey.includes('-----END')) {
+      return 'googleServiceAccountKey must be a valid Service Account JSON or complete PEM private key.';
     }
   }
   if (body.ga4PropertyId !== undefined && String(body.ga4PropertyId).trim() !== '') {
@@ -39,6 +85,16 @@ function validateCredentialInputs(body: Record<string, any>): string | null {
   if (body.googleAdsCustomerId !== undefined && String(body.googleAdsCustomerId).trim() !== '') {
     if (!/^\d[\d-]{5,20}$/.test(String(body.googleAdsCustomerId).trim())) {
       return 'googleAdsCustomerId must be a valid numeric/hyphenated Google Ads customer ID.';
+    }
+  }
+  if (
+    body.googleAdsDeveloperToken !== undefined &&
+    String(body.googleAdsDeveloperToken).trim() !== '' &&
+    !String(body.googleAdsDeveloperToken).includes('••••')
+  ) {
+    const devTok = String(body.googleAdsDeveloperToken).trim();
+    if (devTok.length < 10 || /\s/.test(devTok)) {
+      return 'googleAdsDeveloperToken must be a valid non-whitespace token of at least 10 characters.';
     }
   }
   if (body.metaAdAccountId !== undefined && String(body.metaAdAccountId).trim() !== '') {
@@ -63,6 +119,8 @@ export async function GET() {
   try {
     const auth = await requireIntegrationManage();
     if (auth.error) return auth.error;
+
+    await migrateLegacyPlaintextCredentials().catch(() => {});
     const keys = await prisma.platformSetting.findMany({
       where: {
         key: {
@@ -113,6 +171,8 @@ export async function POST(req: NextRequest) {
     if (validationErr) {
       return NextResponse.json({ error: validationErr }, { status: 400 });
     }
+
+    await migrateLegacyPlaintextCredentials().catch(() => {});
 
     let {
       searchConsoleSiteUrl,

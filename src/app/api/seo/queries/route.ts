@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
   try {
     const auth = await requireSeoRead();
     if (auth.error) return auth.error;
+    const actor = auth.actor;
 
     let queries: SeoTeamQuery[] = [];
     const row = await prisma.platformSetting.findUnique({
@@ -119,7 +120,11 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ success: true, queries });
+    const scopedQueries = hasSeoManagerAccess(actor)
+      ? queries
+      : queries.filter((q) => q.specialistId === actor.id);
+
+    return NextResponse.json({ success: true, queries: scopedQueries });
   } catch (err: any) {
     console.error('[SEO Queries GET Error]:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
