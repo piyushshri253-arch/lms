@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Rate limiting: 20 dispatch requests per minute per user
-    const rateLimit = checkRateLimit(`email_send_api_${user.id}`, 20, 60);
+    const rateLimit = await checkRateLimit(`email_send_api_${user.id}`, 20, 60);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: `Rate limit exceeded. Please wait ${rateLimit.retryAfterSeconds} seconds.` },

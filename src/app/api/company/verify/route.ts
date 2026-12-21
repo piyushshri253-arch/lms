@@ -8,7 +8,7 @@ export async function POST(req: Request) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
 
-    const rateLimit = checkRateLimit(`company_verify_${ip}`, 15, 900);
+    const rateLimit = await checkRateLimit(`company_verify_${ip}`, 15, 900);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: `Too many verification attempts. Please retry in ${rateLimit.retryAfterSeconds} seconds.` },

@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
     const { name, email, password, confirmPassword, role = 'STUDENT', phone, organizationId, orgSlug } = body;
 
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
-    const rateLimit = checkRateLimit(`lms_register_${ip}`, 15, 900);
+    const rateLimit = await checkRateLimit(`lms_register_${ip}`, 15, 900);
     if (!rateLimit.allowed) {
       console.warn(`[LMS Register Rate Limit]: Blocked IP ${ip}`);
       return NextResponse.json(

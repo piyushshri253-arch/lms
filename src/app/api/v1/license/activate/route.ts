@@ -5,7 +5,7 @@ import { checkRateLimit } from '@/lib/security';
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
-    const rateLimit = checkRateLimit(`license_activate_${ip}`, 30, 60);
+    const rateLimit = await checkRateLimit(`license_activate_${ip}`, 30, 60);
     if (!rateLimit.allowed) {
       return NextResponse.json({ error: 'Rate limit exceeded.' }, { status: 429 });
     }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashToken, logSecurityEvent, checkRateLimit } from '@/lib/security';
+import { hashToken, logSecurityEvent, checkAccountAndIpRateLimit } from '@/lib/security';
 import {
   setSessionCookie,
   clearSessionCookie,
@@ -36,7 +36,13 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
-    const rateLimit = checkRateLimit(`verify_otp_${normalizedEmail}_${ip}`, 8, 900);
+    const rateLimit = await checkAccountAndIpRateLimit('verify_otp', {
+      ip,
+      email: normalizedEmail,
+      maxIpRequests: 20,
+      maxAccountRequests: 8,
+      windowSeconds: 900
+    });
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {

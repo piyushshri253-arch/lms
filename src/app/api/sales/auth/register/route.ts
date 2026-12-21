@@ -8,7 +8,7 @@ export async function POST(req: Request) {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
 
     // Rate Limiting
-    const rateLimit = checkRateLimit(`sales_register_${ip}`, 10, 900);
+    const rateLimit = await checkRateLimit(`sales_register_${ip}`, 10, 900);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: `Too many registration attempts. Please retry in ${rateLimit.retryAfterSeconds} seconds.` },

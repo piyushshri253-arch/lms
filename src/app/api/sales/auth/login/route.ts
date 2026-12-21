@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyPassword, setSalesSessionCookie, AuthSessionUser } from '@/lib/auth';
-import { checkRateLimit, logSecurityEvent, generateOtp } from '@/lib/security';
+import { checkAccountAndIpRateLimit, logSecurityEvent, generateOtp } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 import { createAuditLog } from '@/lib/audit';
 import { DEFAULT_ROLE_PERMISSIONS, UserRole } from '@/lib/permissions';
@@ -21,8 +21,14 @@ export async function POST(req: NextRequest) {
     const normalizedEmail = email.toLowerCase().trim();
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
 
-    // Rate Limiting (5 attempts per 15 min)
-    const rateLimit = checkRateLimit(`sales_login_${normalizedEmail}_${ip}`, 5, 900);
+    // Rate Limiting (5 attempts per 15 min per account, 15 per IP)
+    const rateLimit = await checkAccountAndIpRateLimit('sales_login', {
+      ip,
+      email: normalizedEmail,
+      maxIpRequests: 15,
+      maxAccountRequests: 5,
+      windowSeconds: 900
+    });
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {

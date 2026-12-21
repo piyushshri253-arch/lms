@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     const normalizedEmail = email.toLowerCase().trim();
 
     // 1. Rate Limiting: Max 5 OTP resends per 15 minutes (900 seconds)
-    const rateLimit = checkRateLimit(`resend_otp_${normalizedEmail}`, 5, 900);
+    const rateLimit = await checkRateLimit(`resend_otp_${normalizedEmail}`, 5, 900);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Cooldown check: 15-second cooldown between consecutive requests
-    const cooldown = checkRateLimit(`cooldown_otp_${normalizedEmail}`, 1, 15);
+    const cooldown = await checkRateLimit(`cooldown_otp_${normalizedEmail}`, 1, 15);
     if (!cooldown.allowed) {
       return NextResponse.json(
         {

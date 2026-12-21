@@ -119,9 +119,9 @@ async function runPart12TestSuite() {
     const testRateLimitKey = 'login_attempt_ip_192_168_1_100';
     // Exhaust 5 allowed attempts
     for (let i = 0; i < 5; i++) {
-      checkRateLimit(testRateLimitKey, 5, 60);
+      await checkRateLimit(testRateLimitKey, 5, 60);
     }
-    const rateLimitExceeded = checkRateLimit(testRateLimitKey, 5, 60);
+    const rateLimitExceeded = await checkRateLimit(testRateLimitKey, 5, 60);
 
     assert(
       !rateLimitExceeded.allowed && rateLimitExceeded.retryAfterSeconds > 0,

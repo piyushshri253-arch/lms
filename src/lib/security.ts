@@ -94,41 +94,152 @@ export function evaluatePasswordStrength(password: string): PasswordStrength {
   };
 }
 
-// In-Memory Rate Limiter with Sliding Window
-interface RateLimitRecord {
-  timestamps: number[];
+// Shared Atomic Rate Limiter (Upstash Redis REST when configured, otherwise PostgreSQL atomic bucket)
+export interface RateLimitResult {
+  allowed: boolean;
+  retryAfterSeconds: number;
+  remaining: number;
 }
-const rateLimitCache = new Map<string, RateLimitRecord>();
 
-export function checkRateLimit(
+async function checkUpstashRateLimit(
   key: string,
   maxRequests: number,
   windowSeconds: number
-): { allowed: boolean; retryAfterSeconds: number; remaining: number } {
-  const now = Date.now();
-  const windowMs = windowSeconds * 1000;
-  const record = rateLimitCache.get(key) || { timestamps: [] };
+): Promise<RateLimitResult | null> {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
 
-  const activeTimestamps = record.timestamps.filter((t) => now - t < windowMs);
+  const redisKey = `rl:${key}`;
+  const res = await fetch(`${url.replace(/\/$/, '')}/pipeline`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify([
+      ['INCR', redisKey],
+      ['PTTL', redisKey]
+    ])
+  });
 
-  if (activeTimestamps.length >= maxRequests) {
-    const oldest = activeTimestamps[0];
-    const retryAfterSeconds = Math.ceil((oldest + windowMs - now) / 1000);
+  if (!res.ok) {
+    throw new Error(`Upstash rate limit HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as Array<{ result?: number }>;
+  const count = Number(data?.[0]?.result ?? 1);
+  let ttlMs = Number(data?.[1]?.result ?? -1);
+
+  if (count === 1 || ttlMs < 0) {
+    ttlMs = windowSeconds * 1000;
+    await fetch(`${url.replace(/\/$/, '')}/pexpire/${encodeURIComponent(redisKey)}/${ttlMs}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  }
+
+  if (count > maxRequests) {
     return {
       allowed: false,
-      retryAfterSeconds: Math.max(1, retryAfterSeconds),
+      retryAfterSeconds: Math.max(1, Math.ceil(ttlMs / 1000)),
       remaining: 0
     };
   }
 
-  activeTimestamps.push(now);
-  rateLimitCache.set(key, { timestamps: activeTimestamps });
-
   return {
     allowed: true,
     retryAfterSeconds: 0,
-    remaining: maxRequests - activeTimestamps.length
+    remaining: Math.max(0, maxRequests - count)
   };
+}
+
+export async function checkRateLimit(
+  key: string,
+  maxRequests: number,
+  windowSeconds: number
+): Promise<RateLimitResult> {
+  try {
+    const upstash = await checkUpstashRateLimit(key, maxRequests, windowSeconds);
+    if (upstash) return upstash;
+
+    const resetAt = new Date(Date.now() + windowSeconds * 1000);
+    const rows = await prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
+      INSERT INTO "RateLimitBucket" ("key", "count", "resetAt", "updatedAt")
+      VALUES (${key}, 1, ${resetAt}, NOW())
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE
+          WHEN "RateLimitBucket"."resetAt" <= NOW() THEN 1
+          ELSE "RateLimitBucket"."count" + 1
+        END,
+        "resetAt" = CASE
+          WHEN "RateLimitBucket"."resetAt" <= NOW() THEN ${resetAt}
+          ELSE "RateLimitBucket"."resetAt"
+        END,
+        "updatedAt" = NOW()
+      RETURNING "count", "resetAt";
+    `;
+
+    const row = rows?.[0];
+    const count = Number(row?.count ?? 1);
+    const rowResetMs = row?.resetAt ? new Date(row.resetAt).getTime() : resetAt.getTime();
+    const retryAfterSeconds = Math.max(1, Math.ceil((rowResetMs - Date.now()) / 1000));
+
+    if (count > maxRequests) {
+      return {
+        allowed: false,
+        retryAfterSeconds,
+        remaining: 0
+      };
+    }
+
+    return {
+      allowed: true,
+      retryAfterSeconds: 0,
+      remaining: Math.max(0, maxRequests - count)
+    };
+  } catch (err) {
+    console.error('[Shared RateLimit Error]:', err);
+    // Fail closed so rate limiting cannot be bypassed when the store is unavailable
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.min(60, Math.max(1, windowSeconds)),
+      remaining: 0
+    };
+  }
+}
+
+export async function checkAccountAndIpRateLimit(
+  scope: string,
+  params: {
+    ip: string;
+    email?: string | null;
+    maxIpRequests: number;
+    maxAccountRequests: number;
+    windowSeconds: number;
+  }
+): Promise<RateLimitResult> {
+  const ipKey = `ip_${scope}_${params.ip}`;
+  const ipResult = await checkRateLimit(ipKey, params.maxIpRequests, params.windowSeconds);
+  if (!ipResult.allowed) {
+    return ipResult;
+  }
+
+  const normalizedEmail = params.email?.trim().toLowerCase();
+  if (normalizedEmail) {
+    const acctKey = `acct_${scope}_${normalizedEmail}`;
+    const acctResult = await checkRateLimit(acctKey, params.maxAccountRequests, params.windowSeconds);
+    if (!acctResult.allowed) {
+      return acctResult;
+    }
+    return {
+      allowed: true,
+      retryAfterSeconds: 0,
+      remaining: Math.min(ipResult.remaining, acctResult.remaining)
+    };
+  }
+
+  return ipResult;
 }
 
 // Security Audit Logger

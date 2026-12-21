@@ -29,6 +29,8 @@ import {
   decryptSecret,
   readEncryptedSecretOnly,
   isEncryptedSecretFormat,
+  checkRateLimit,
+  checkAccountAndIpRateLimit,
 } from '../src/lib/security';
 import {
   isStrictTenantMatch,
@@ -355,6 +357,50 @@ async function run() {
 
   console.log('[PASS] MTL-DATA-001.1: Separate GSC/GA4 isLive flags, no synthetic landing-page/Googlebot metrics & notification honesty verified.');
   console.log('[PASS] MTL-DATA-001.2: sitemapStatus defaults to Unverified until Sitemaps API confirms; no hardcoded realtime device/location/country/search metrics.');
+
+  // =========================================================================
+  // MTL-SEC-009: Shared Atomic Rate Limiter & Account/IP Abuse Prevention
+  // =========================================================================
+  const securitySrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/security.ts'), 'utf8');
+  assert(!securitySrc.includes('new Map<string, RateLimitRecord>'), 'security.ts must not use in-memory Map rateLimitCache');
+  assert(securitySrc.includes('RateLimitBucket') && securitySrc.includes('checkUpstashRateLimit'), 'security.ts must use shared atomic store');
+  const loginRouteSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/api/auth/login/route.ts'), 'utf8');
+  assert(loginRouteSrc.includes('checkAccountAndIpRateLimit'), 'login route must enforce account + IP rate limits');
+
+  const rlTestKey = `test_sec009_${crypto.randomBytes(6).toString('hex')}`;
+  if (process.env.DATABASE_URL) {
+    const { prisma } = await import('../src/lib/prisma');
+    try {
+      const r1 = await checkRateLimit(rlTestKey, 2, 60);
+      const r2 = await checkRateLimit(rlTestKey, 2, 60);
+      const r3 = await checkRateLimit(rlTestKey, 2, 60);
+      assert.strictEqual(r1.allowed, true);
+      assert.strictEqual(r2.allowed, true);
+      assert.strictEqual(r3.allowed, false);
+      assert.strictEqual(r3.remaining, 0);
+
+      const acctEmail = `sec009_${crypto.randomBytes(4).toString('hex')}@example.com`;
+      const a1 = await checkAccountAndIpRateLimit('test009', { ip: '10.0.0.1', email: acctEmail, maxIpRequests: 10, maxAccountRequests: 2, windowSeconds: 60 });
+      const a2 = await checkAccountAndIpRateLimit('test009', { ip: '10.0.0.2', email: acctEmail, maxIpRequests: 10, maxAccountRequests: 2, windowSeconds: 60 });
+      const a3 = await checkAccountAndIpRateLimit('test009', { ip: '10.0.0.3', email: acctEmail, maxIpRequests: 10, maxAccountRequests: 2, windowSeconds: 60 });
+      assert.strictEqual(a1.allowed, true);
+      assert.strictEqual(a2.allowed, true);
+      assert.strictEqual(a3.allowed, false, 'Account limit must block across rotating IPs');
+
+      await prisma.rateLimitBucket.deleteMany({
+        where: { key: { in: [rlTestKey, `acct_test009_${acctEmail}`, 'ip_test009_10.0.0.1', 'ip_test009_10.0.0.2', 'ip_test009_10.0.0.3'] } }
+      }).catch(() => {});
+      await prisma.$disconnect().catch(() => {});
+    } catch (dbErr) {
+      await prisma.$disconnect().catch(() => {});
+      throw dbErr;
+    }
+  } else {
+    const failClosed = await checkRateLimit(rlTestKey, 2, 60);
+    assert.strictEqual(failClosed.allowed, false, 'Rate limiter must fail closed when shared store is unconfigured');
+  }
+  console.log('[PASS] MTL-SEC-009.1: Shared atomic rate limiter (no in-memory Map) & cross-IP account rate limiting verified.');
+
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

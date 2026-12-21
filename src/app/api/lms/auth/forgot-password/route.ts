@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     const normalizedEmail = email.toLowerCase().trim();
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
 
-    const rateLimit = checkRateLimit(`lms_forgot_pw_${ip}`, 5, 900);
+    const rateLimit = await checkRateLimit(`lms_forgot_pw_${ip}`, 5, 900);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: 'Too many password reset attempts. Please retry in 15 minutes.' },

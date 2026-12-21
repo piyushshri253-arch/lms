@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { generateSecureToken, checkRateLimit, logSecurityEvent } from '@/lib/security';
+import { generateSecureToken, checkAccountAndIpRateLimit, logSecurityEvent } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 import { getBaseUrl } from '@/lib/base-url';
 
@@ -16,9 +16,15 @@ export async function POST(req: NextRequest) {
     const normalizedEmail = email.toLowerCase().trim();
     const effectivePortal = requestedPortal ? String(requestedPortal).toUpperCase() : '';
 
-    // 1. Rate Limiting: Max 3 password reset requests per 15 minutes
+    // 1. Rate Limiting: Max 3 password reset requests per 15 minutes per account
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
-    const rateLimit = checkRateLimit(`forgot_pass_${normalizedEmail}_${ip}`, 3, 900);
+    const rateLimit = await checkAccountAndIpRateLimit('forgot_pass', {
+      ip,
+      email: normalizedEmail,
+      maxIpRequests: 10,
+      maxAccountRequests: 3,
+      windowSeconds: 900
+    });
 
     if (!rateLimit.allowed) {
       return NextResponse.json(

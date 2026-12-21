@@ -12,7 +12,7 @@ import {
   clearSalesSessionCookie,
   AuthSessionUser
 } from '@/lib/auth';
-import { checkRateLimit, logSecurityEvent, generateOtp } from '@/lib/security';
+import { checkAccountAndIpRateLimit, logSecurityEvent, generateOtp } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 import { createAuditLog } from '@/lib/audit';
 import { DEFAULT_ROLE_PERMISSIONS, UserRole } from '@/lib/permissions';
@@ -31,9 +31,15 @@ export async function POST(req: NextRequest) {
 
     const normalizedEmail = email.toLowerCase().trim();
 
-    // 1. Rate Limiting for Brute Force Protection (5 attempts per 15 minutes)
+    // 1. Rate Limiting for Brute Force Protection (5 attempts per 15 minutes per IP & per account)
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
-    const rateLimit = checkRateLimit(`login_${normalizedEmail}_${ip}`, 5, 900);
+    const rateLimit = await checkAccountAndIpRateLimit('login', {
+      ip,
+      email: normalizedEmail,
+      maxIpRequests: 15,
+      maxAccountRequests: 5,
+      windowSeconds: 900
+    });
 
     if (!rateLimit.allowed) {
       return NextResponse.json(
