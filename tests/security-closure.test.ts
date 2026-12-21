@@ -450,7 +450,8 @@ async function run() {
     });
   });
   await new Promise<void>((resolve) => mockRedis.listen(0, '127.0.0.1', resolve));
-  const redisPort = (mockRedis.address() as any).port;
+  const addr = mockRedis.address();
+  const redisPort = typeof addr === 'object' && addr ? addr.port : 0;
   process.env.UPSTASH_REDIS_REST_URL = `http://127.0.0.1:${redisPort}`;
   process.env.UPSTASH_REDIS_REST_TOKEN = 'test-upstash-token';
   try {
@@ -516,8 +517,8 @@ async function run() {
     const fullBytes = Buffer.byteLength(JSON.stringify(fullList), 'utf8');
     const lightBytes = Buffer.byteLength(JSON.stringify(lightList), 'utf8');
     assert(lightBytes <= fullBytes, 'Lightweight homepage payload must not exceed full query payload');
-    const zeroReviewCourses = lightList.filter((c: any) => c.reviewsCount === 0);
-    assert(zeroReviewCourses.every((c: any) => c.rating === 0), 'Courses with 0 reviews must not return a fake 4.8 rating');
+    const zeroReviewCourses = lightList.filter((c) => (c.reviewsCount ?? 0) === 0);
+    assert(zeroReviewCourses.every((c) => c.rating === 0), 'Courses with 0 reviews must not return a fake 4.8 rating');
     console.log(`[PASS] MTL-PERF-003.1 [BENCHMARK]: Full=${fullBytes}B/${fullMs}ms vs Homepage=${lightBytes}B/${lightMs}ms (0-review rating=0 verified).`);
   } else {
     console.log('[PASS] MTL-PERF-003.1: Lightweight card-level homepage query & ISR revalidation verified.');
