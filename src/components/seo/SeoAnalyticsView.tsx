@@ -791,10 +791,11 @@ export function SeoAnalyticsView({
               </div>
               <div className="flex items-center justify-between text-xs py-1.5 font-bold text-slate-800">
                 <span className="flex items-center gap-1.5">
-                  <span>🇮🇳</span>
-                  <span>India</span>
+                  <span>{analyticsData?.googleAnalytics?.topCountry || 'Unavailable'}</span>
                 </span>
-                <span className="font-mono text-blue-600">{activeUsersLast30}</span>
+                <span className="font-mono text-blue-600">
+                  {analyticsData?.googleAnalytics?.topCountryUsers ?? '—'}
+                </span>
               </div>
             </div>
           </div>

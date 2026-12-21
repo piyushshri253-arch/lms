@@ -349,8 +349,12 @@ async function run() {
 
   assert(!analyticsSrc.includes('Math.max(1, 5 - i)'), 'analytics/route.ts must not fabricate multi-course clicks');
   assert(!analyticsSrc.includes('lastCrawl: \'15 minutes ago\''), 'analytics/route.ts must not fabricate Googlebot lastCrawl');
+  assert(!analyticsSrc.includes("sitemapStatus: isGscLive ? 'Connected'"), 'analytics/route.ts must not mark sitemapStatus Connected from Search Analytics');
+  assert(!analyticsSrc.includes("topCountry: isGa4Live ? 'India'"), 'analytics/route.ts must not hardcode topCountry India in live GA4 mode');
+  assert(!analyticsSrc.includes("topLocations: ['New Delhi'"), 'analytics/route.ts must not hardcode realtime topLocations in real mode');
 
   console.log('[PASS] MTL-DATA-001.1: Separate GSC/GA4 isLive flags, no synthetic landing-page/Googlebot metrics & notification honesty verified.');
+  console.log('[PASS] MTL-DATA-001.2: sitemapStatus defaults to Unverified until Sitemaps API confirms; no hardcoded realtime device/location/country/search metrics.');
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

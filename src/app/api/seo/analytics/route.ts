@@ -1251,12 +1251,16 @@ export async function GET(req: NextRequest) {
           : targetCourse
           ? targetCourse.title
           : (publishedCourses[0]?.title || 'Teacher Training Catalog'),
-        livePulse: true,
-        deviceSplit: { mobile: 76, desktop: 24 },
-        topLocations: ['New Delhi', 'Mumbai', 'Bengaluru', 'Jaipur', 'Lucknow'],
-        recentSearches: targetCourse
-          ? [`${targetCourse.title.slice(0, 28)} fees`, `${targetCourse.title.slice(0, 28)} review`]
-          : publishedCourses.slice(0, 4).map((c) => `${c.title.slice(0, 28)} online course`)
+        livePulse: isGa4Live,
+        isLive: isGa4Live,
+        dataSource: isGa4Live ? 'LIVE_GA4_API' : (!isRealMode ? 'DEMO_SAMPLE' : 'UNAVAILABLE'),
+        deviceSplit: isRealMode ? null : { mobile: 76, desktop: 24, isSample: true },
+        topLocations: isRealMode ? [] : ['New Delhi (Sample)', 'Mumbai (Sample)', 'Bengaluru (Sample)'],
+        recentSearches: isRealMode
+          ? []
+          : (targetCourse
+            ? [`${targetCourse.title.slice(0, 28)} fees (Sample)`, `${targetCourse.title.slice(0, 28)} review (Sample)`]
+            : publishedCourses.slice(0, 4).map((c) => `${c.title.slice(0, 28)} online course (Sample)`))
       },
       googleSeo: {
         isLive: isGscLive,
@@ -1284,14 +1288,14 @@ export async function GET(req: NextRequest) {
           avgPosition: realSearchConsolePosition,
           status: isGscLive ? 'CONNECTED_LIVE' : (hasGoogleSearchConsole ? 'NO_DATA_OR_ERROR' : 'UNAVAILABLE'),
           sitemap: `${rawSiteUrl.replace(/\/$/, '')}/sitemap.xml`,
-          sitemapStatus: isGscLive ? 'Connected' : 'Unverified'
+          sitemapStatus: 'Unverified'
         },
         sitemaps: isGscLive
           ? [
               {
                 url: `${rawSiteUrl.replace(/\/$/, '')}/sitemap.xml`,
                 type: 'Sitemap index',
-                status: 'Connected'
+                status: 'Unverified'
               }
             ]
           : [],
@@ -1335,8 +1339,8 @@ export async function GET(req: NextRequest) {
         activeUsers7D: liveGa4Report?.activeUsers ?? (isRealMode ? 0 : 1240),
         eventCount7D: liveGa4Report?.pageViews ?? (isRealMode ? 0 : 3890),
         sessionsCount: liveGa4Report?.sessions ?? (isRealMode ? 0 : 840),
-        topCountry: isGa4Live ? 'India' : 'Unavailable',
-        topCountryUsers: realtimeActiveUsers,
+        topCountry: isRealMode ? 'Unavailable' : 'India (Demo Sample)',
+        topCountryUsers: isRealMode ? null : realtimeActiveUsers,
         realtimeStatus: isGa4Live ? 'Live Telemetry' : (isRealMode ? 'Unavailable' : 'Demo Sample'),
         benchmarkCategory: 'Jobs & Education',
         url: 'https://analytics.google.com/'
