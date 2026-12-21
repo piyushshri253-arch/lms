@@ -1241,16 +1241,18 @@ export async function GET(req: NextRequest) {
       },
       realtime: {
         activeUsersNow: realtimeActiveUsers,
-        topActivePage: isMainWebsite
+        selectedContextPage: isMainWebsite
           ? 'https://morenateach.com/'
           : targetCourse
           ? `/courses/${targetCourse.slug}`
           : `/courses/${publishedCourses[0]?.slug || 'catalog'}`,
-        topActiveCourseTitle: isMainWebsite
-          ? 'Morena Teach (Official Brand Website)'
+        selectedContextCourseTitle: isMainWebsite
+          ? 'Morena Teach (Selected Website Filter)'
           : targetCourse
-          ? targetCourse.title
-          : (publishedCourses[0]?.title || 'Teacher Training Catalog'),
+          ? `${targetCourse.title} (Selected Filter)`
+          : `${publishedCourses[0]?.title || 'Teacher Training Catalog'} (Selected Filter)`,
+        topActivePage: isRealMode ? null : (targetCourse ? `/courses/${targetCourse.slug}` : 'https://morenateach.com/'),
+        topActiveCourseTitle: isRealMode ? 'Unavailable (Not queried from GA4)' : 'Demo Sample Page',
         livePulse: isGa4Live,
         isLive: isGa4Live,
         dataSource: isGa4Live ? 'LIVE_GA4_API' : (!isRealMode ? 'DEMO_SAMPLE' : 'UNAVAILABLE'),

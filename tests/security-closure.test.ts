@@ -354,23 +354,27 @@ async function run() {
   assert(!analyticsSrc.includes("sitemapStatus: isGscLive ? 'Connected'"), 'analytics/route.ts must not mark sitemapStatus Connected from Search Analytics');
   assert(!analyticsSrc.includes("topCountry: isGa4Live ? 'India'"), 'analytics/route.ts must not hardcode topCountry India in live GA4 mode');
   assert(!analyticsSrc.includes("topLocations: ['New Delhi'"), 'analytics/route.ts must not hardcode realtime topLocations in real mode');
+  assert(analyticsSrc.includes('selectedContextPage') && analyticsSrc.includes('topActivePage: isRealMode ? null'), 'analytics/route.ts must label selected context separately and not fabricate topActivePage in real mode');
 
   console.log('[PASS] MTL-DATA-001.1: Separate GSC/GA4 isLive flags, no synthetic landing-page/Googlebot metrics & notification honesty verified.');
-  console.log('[PASS] MTL-DATA-001.2: sitemapStatus defaults to Unverified until Sitemaps API confirms; no hardcoded realtime device/location/country/search metrics.');
+  console.log('[PASS] MTL-DATA-001.2: sitemapStatus defaults to Unverified until Sitemaps API confirms; no hardcoded realtime device/location/country/search/page metrics.');
 
   // =========================================================================
   // MTL-SEC-009: Shared Atomic Rate Limiter & Account/IP Abuse Prevention
   // =========================================================================
   const securitySrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/security.ts'), 'utf8');
   assert(!securitySrc.includes('new Map<string, RateLimitRecord>'), 'security.ts must not use in-memory Map rateLimitCache');
-  assert(securitySrc.includes('RateLimitBucket') && securitySrc.includes('checkUpstashRateLimit'), 'security.ts must use shared atomic store');
+  assert(securitySrc.includes('RateLimitBucket') && securitySrc.includes("redis.call('INCR'"), 'security.ts must use atomic Redis Lua + PostgreSQL shared store');
+  assert(securitySrc.includes('x-vercel-forwarded-for'), 'security.ts must prefer trusted Vercel edge IP header');
   const loginRouteSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/api/auth/login/route.ts'), 'utf8');
   assert(loginRouteSrc.includes('checkAccountAndIpRateLimit'), 'login route must enforce account + IP rate limits');
 
   const rlTestKey = `test_sec009_${crypto.randomBytes(6).toString('hex')}`;
+  const rlConcurrentKey = `test_sec009_conc_${crypto.randomBytes(6).toString('hex')}`;
   if (process.env.DATABASE_URL) {
     const { prisma } = await import('../src/lib/prisma');
     try {
+      // Sequential limit check
       const r1 = await checkRateLimit(rlTestKey, 2, 60);
       const r2 = await checkRateLimit(rlTestKey, 2, 60);
       const r3 = await checkRateLimit(rlTestKey, 2, 60);
@@ -379,6 +383,16 @@ async function run() {
       assert.strictEqual(r3.allowed, false);
       assert.strictEqual(r3.remaining, 0);
 
+      // Concurrent race check: 5 parallel requests with max=3 -> exactly 3 allowed, 2 blocked
+      const concResults = await Promise.all(
+        Array.from({ length: 5 }, () => checkRateLimit(rlConcurrentKey, 3, 60))
+      );
+      const allowedCount = concResults.filter((r) => r.allowed).length;
+      const blockedCount = concResults.filter((r) => !r.allowed).length;
+      assert.strictEqual(allowedCount, 3, `Expected 3 allowed under concurrency, got ${allowedCount}`);
+      assert.strictEqual(blockedCount, 2, `Expected 2 blocked under concurrency, got ${blockedCount}`);
+
+      // Cross-IP account-level limit check
       const acctEmail = `sec009_${crypto.randomBytes(4).toString('hex')}@example.com`;
       const a1 = await checkAccountAndIpRateLimit('test009', { ip: '10.0.0.1', email: acctEmail, maxIpRequests: 10, maxAccountRequests: 2, windowSeconds: 60 });
       const a2 = await checkAccountAndIpRateLimit('test009', { ip: '10.0.0.2', email: acctEmail, maxIpRequests: 10, maxAccountRequests: 2, windowSeconds: 60 });
@@ -388,9 +402,10 @@ async function run() {
       assert.strictEqual(a3.allowed, false, 'Account limit must block across rotating IPs');
 
       await prisma.rateLimitBucket.deleteMany({
-        where: { key: { in: [rlTestKey, `acct_test009_${acctEmail}`, 'ip_test009_10.0.0.1', 'ip_test009_10.0.0.2', 'ip_test009_10.0.0.3'] } }
+        where: { key: { in: [rlTestKey, rlConcurrentKey, `acct_test009_${acctEmail}`, 'ip_test009_10.0.0.1', 'ip_test009_10.0.0.2', 'ip_test009_10.0.0.3'] } }
       }).catch(() => {});
       await prisma.$disconnect().catch(() => {});
+      console.log('[PASS] MTL-SEC-009.1 [LIVE_SHARED_DB]: Atomic PostgreSQL RateLimitBucket, concurrent requests (3/5), & cross-IP account blocking verified.');
     } catch (dbErr) {
       await prisma.$disconnect().catch(() => {});
       throw dbErr;
@@ -398,8 +413,8 @@ async function run() {
   } else {
     const failClosed = await checkRateLimit(rlTestKey, 2, 60);
     assert.strictEqual(failClosed.allowed, false, 'Rate limiter must fail closed when shared store is unconfigured');
+    console.log('[PASS] MTL-SEC-009.1 [FAIL_CLOSED_NO_DB]: Rate limiter fails closed when DATABASE_URL is absent.');
   }
-  console.log('[PASS] MTL-SEC-009.1: Shared atomic rate limiter (no in-memory Map) & cross-IP account rate limiting verified.');
 
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }

@@ -94,12 +94,35 @@ export function evaluatePasswordStrength(password: string): PasswordStrength {
   };
 }
 
-// Shared Atomic Rate Limiter (Upstash Redis REST when configured, otherwise PostgreSQL atomic bucket)
+// Trusted Client IP extraction (prefers Vercel edge-supplied x-vercel-forwarded-for)
+export function getTrustedClientIp(req: Request): string {
+  const vercelIp = req.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
+  if (vercelIp) return vercelIp;
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return forwarded || '127.0.0.1';
+}
+
+// Shared Atomic Rate Limiter (Upstash Redis atomic Lua when configured, otherwise PostgreSQL atomic bucket)
 export interface RateLimitResult {
   allowed: boolean;
   retryAfterSeconds: number;
   remaining: number;
 }
+
+const UPSTASH_RATE_LIMIT_LUA = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`;
 
 async function checkUpstashRateLimit(
   key: string,
@@ -111,33 +134,27 @@ async function checkUpstashRateLimit(
   if (!url || !token) return null;
 
   const redisKey = `rl:${key}`;
-  const res = await fetch(`${url.replace(/\/$/, '')}/pipeline`, {
+  const windowMs = windowSeconds * 1000;
+  const res = await fetch(`${url.replace(/\/$/, '')}`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify([
-      ['INCR', redisKey],
-      ['PTTL', redisKey]
-    ])
+    body: JSON.stringify(['EVAL', UPSTASH_RATE_LIMIT_LUA, '1', redisKey, String(windowMs)])
   });
 
   if (!res.ok) {
-    throw new Error(`Upstash rate limit HTTP ${res.status}`);
+    throw new Error(`Upstash atomic Lua rate limit HTTP ${res.status}`);
   }
 
-  const data = (await res.json()) as Array<{ result?: number }>;
-  const count = Number(data?.[0]?.result ?? 1);
-  let ttlMs = Number(data?.[1]?.result ?? -1);
-
-  if (count === 1 || ttlMs < 0) {
-    ttlMs = windowSeconds * 1000;
-    await fetch(`${url.replace(/\/$/, '')}/pexpire/${encodeURIComponent(redisKey)}/${ttlMs}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` }
-    });
+  const data = (await res.json()) as { result?: [number, number]; error?: string };
+  if (data?.error || !Array.isArray(data?.result)) {
+    throw new Error(`Upstash atomic Lua error: ${data?.error || 'invalid response'}`);
   }
+
+  const count = Number(data.result[0] ?? 1);
+  const ttlMs = Math.max(1, Number(data.result[1] ?? windowMs));
 
   if (count > maxRequests) {
     return {

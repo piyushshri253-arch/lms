@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashToken, logSecurityEvent, checkAccountAndIpRateLimit } from '@/lib/security';
+import { hashToken, logSecurityEvent, checkAccountAndIpRateLimit, getTrustedClientIp } from '@/lib/security';
 import {
   setSessionCookie,
   clearSessionCookie,
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
     const rateLimit = await checkAccountAndIpRateLimit('verify_otp', {
       ip,
       email: normalizedEmail,

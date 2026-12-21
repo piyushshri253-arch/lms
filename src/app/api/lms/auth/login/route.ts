@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { verifyPassword, setLmsSessionCookie, AuthSessionUser } from '@/lib/auth';
-import { checkAccountAndIpRateLimit, logSecurityEvent, generateOtp } from '@/lib/security';
+import { checkAccountAndIpRateLimit, getTrustedClientIp, logSecurityEvent, generateOtp } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 import { createAuditLog } from '@/lib/audit';
 import { DEFAULT_ROLE_PERMISSIONS, UserRole } from '@/lib/permissions';
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
 
     const rateLimit = await checkAccountAndIpRateLimit('lms_login', {
       ip,
