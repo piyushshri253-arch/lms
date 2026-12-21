@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
             rateLimit.retryAfterSeconds / 60
           )} minutes before trying again.`
         },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
       );
     }
 

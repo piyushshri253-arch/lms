@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, generateOtp, logSecurityEvent, checkRateLimit } from '@/lib/security';
+import { hashPassword, generateOtp, logSecurityEvent, checkRateLimit , getTrustedClientIp } from '@/lib/security';
 import {
   clearLmsSessionCookie,
   getLmsCurrentUser,
@@ -157,12 +157,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Rate Limiting on Registrations (max 15 per 15 minutes per IP)
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
     const rateLimit = await checkRateLimit(`register_${ip}`, 15, 900);
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: `Too many registration attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.` },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
       );
     }
 

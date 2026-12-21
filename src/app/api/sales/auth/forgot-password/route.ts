@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashToken, logSecurityEvent, checkRateLimit } from '@/lib/security';
+import { hashToken, logSecurityEvent, checkRateLimit , getTrustedClientIp } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 import { getBaseUrl } from '@/lib/base-url';
 import crypto from 'crypto';
@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
 
     const rateLimit = await checkRateLimit(`sales_forgot_pw_${ip}`, 5, 900);
     if (!rateLimit.allowed) {

@@ -31,6 +31,7 @@ const ALLOWED_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.m4v', '.mkv', '.avi
 const MAX_TOTAL_CHUNKS = 500;
 const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
 const MAX_TOTAL_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB per video upload
+const MAX_USER_AGGREGATE_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB per user aggregate quota
 const CHUNK_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours for orphaned chunks
 const OBJECT_STORAGE_PREFIX = 'OBJECT_STORAGE:';
 
@@ -271,18 +272,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Enforce cumulative upload quota
-    const existingSizeAgg = await prisma.videoUploadChunk.aggregate({
-      where: {
-        uploadId,
-        chunkIndex: { not: chunkIndex }
-      },
-      _sum: { sizeBytes: true }
-    });
+    // Enforce cumulative upload quota & aggregate per-user quota
+    const [existingSizeAgg, userStorageAgg] = await Promise.all([
+      prisma.videoUploadChunk.aggregate({
+        where: {
+          uploadId,
+          chunkIndex: { not: chunkIndex }
+        },
+        _sum: { sizeBytes: true }
+      }),
+      prisma.mediaAsset.aggregate({
+        where: { uploadedBy: user.id },
+        _sum: { sizeBytes: true }
+      })
+    ]);
     const cumulativeBytes = (existingSizeAgg._sum.sizeBytes || 0) + chunkBuffer.length;
     if (cumulativeBytes > MAX_TOTAL_UPLOAD_BYTES) {
       return NextResponse.json(
         { error: `Total upload exceeds maximum quota of ${MAX_TOTAL_UPLOAD_BYTES / (1024 * 1024)} MB.` },
+        { status: 413 }
+      );
+    }
+    const userAggregateBytes = (userStorageAgg._sum.sizeBytes || 0) + cumulativeBytes;
+    if (userAggregateBytes > MAX_USER_AGGREGATE_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: 'User aggregate media storage quota (2 GB) exceeded.' },
         { status: 413 }
       );
     }
@@ -491,6 +505,14 @@ export async function POST(req: NextRequest) {
       }
 
       const checksumSha256 = sha256Hash.digest('hex');
+      const expectedSha256 = formData.get('expectedSha256')?.toString()?.trim()?.toLowerCase();
+      if (expectedSha256 && expectedSha256 !== checksumSha256) {
+        await fs.promises.unlink(assembledTmpPath).catch(() => {});
+        return NextResponse.json(
+          { error: `Assembled file checksum mismatch (expected ${expectedSha256}, got ${checksumSha256}).` },
+          { status: 400 }
+        );
+      }
       const headerBuffer = Buffer.concat(headerChunks);
 
       // Validate actual assembled file content (magic bytes) from header

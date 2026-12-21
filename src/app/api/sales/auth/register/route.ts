@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, generateOtp, savePendingOtp, checkRateLimit, logSecurityEvent } from '@/lib/security';
+import { hashPassword, generateOtp, savePendingOtp, checkRateLimit, logSecurityEvent , getTrustedClientIp } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 
 export async function POST(req: Request) {
   try {
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
 
     // Rate Limiting
     const rateLimit = await checkRateLimit(`sales_register_${ip}`, 10, 900);

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, generateOtp, logSecurityEvent, checkRateLimit } from '@/lib/security';
+import { hashPassword, generateOtp, logSecurityEvent, checkRateLimit , getTrustedClientIp } from '@/lib/security';
 import { sendEmail } from '@/lib/email';
 
 export async function POST(req: NextRequest) {
@@ -8,7 +8,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const { name, email, password, confirmPassword, role = 'STUDENT', phone, organizationId, orgSlug } = body;
 
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
     const rateLimit = await checkRateLimit(`lms_register_${ip}`, 15, 900);
     if (!rateLimit.allowed) {
       console.warn(`[LMS Register Rate Limit]: Blocked IP ${ip}`);

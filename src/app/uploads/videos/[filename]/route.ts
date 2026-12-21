@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { prisma } from '@/lib/prisma';
-import { getObjectBuffer } from '@/lib/object-storage';
+import { streamObjectToFile } from '@/lib/object-storage';
 import { getCurrentUser, getReviewerCurrentUser, isAdminRole } from '@/lib/auth';
 import { verifySignedMediaToken, getCourseSecurityPolicy } from '@/lib/content-security';
 import { isStrictTenantMatch } from '@/lib/upload-security';
@@ -430,12 +430,21 @@ async function resolveMediaFile(inputFilename: string): Promise<{
       });
 
       if (asset?.data) {
-        const buf = asset.data.startsWith('OBJECT_STORAGE:')
-          ? await getObjectBuffer(asset.data.slice('OBJECT_STORAGE:'.length))
-          : Buffer.from(asset.data, 'base64');
-        if (buf) {
-          const tmpPath = path.join(os.tmpdir(), safeFilename);
-          const tempWritePath = `${tmpPath}.${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`;
+        const tmpPath = path.join(os.tmpdir(), safeFilename);
+        const tempWritePath = `${tmpPath}.${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`;
+        if (asset.data.startsWith('OBJECT_STORAGE:')) {
+          const streamed = await streamObjectToFile(asset.data.slice('OBJECT_STORAGE:'.length), tempWritePath).catch(() => false);
+          if (streamed) {
+            try {
+              await fs.promises.rename(tempWritePath, tmpPath);
+            } catch {
+              await fs.promises.unlink(tempWritePath).catch(() => {});
+            }
+            filePath = tmpPath;
+            fileExists = true;
+          }
+        } else {
+          const buf = Buffer.from(asset.data, 'base64');
           await fs.promises.writeFile(tempWritePath, buf).catch(() => {});
           try {
             await fs.promises.rename(tempWritePath, tmpPath);

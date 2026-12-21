@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
             rateLimit.retryAfterSeconds / 60
           )} minutes before trying again.`
         },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
       );
     }
 
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
           {
             error: 'Maximum verification attempts exceeded for this code. Please request a new code.'
           },
-          { status: 429 }
+          { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
         );
       }
 
@@ -235,7 +235,7 @@ export async function POST(req: NextRequest) {
           {
             error: 'Maximum verification attempts exceeded for this code. Please request a new code.'
           },
-          { status: 429 }
+          { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
         );
       }
 

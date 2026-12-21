@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
             rateLimit.retryAfterSeconds / 60
           )} minutes before requesting another code.`
         },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
       );
     }
 
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
         {
           error: `Please wait ${cooldown.retryAfterSeconds} seconds before requesting a new code.`
         },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
       );
     }
 

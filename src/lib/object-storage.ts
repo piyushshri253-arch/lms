@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 export interface ObjectStorageConfig {
   provider: 's3' | 'supabase';
@@ -223,6 +225,32 @@ export async function putObjectFromFile(
     key: cleanKey,
     publicUrl: `${cfg.endpoint}/storage/v1/object/public/${cfg.bucket}/${encodedKey}`
   };
+}
+
+export async function streamObjectToFile(objectKey: string, destPath: string): Promise<boolean> {
+  const cfg = getObjectStorageConfig();
+  if (!cfg) return false;
+
+  const cleanKey = objectKey.replace(/^\/+/, '');
+  let res: Response;
+  if (cfg.provider === 's3') {
+    const emptyHash = crypto.createHash('sha256').update('').digest('hex');
+    const signed = signS3Request(cfg, 'GET', cleanKey, emptyHash);
+    res = await fetch(signed.url, { method: 'GET', headers: signed.headers });
+  } else {
+    const encodedKey = cleanKey.split('/').map(encodeURIComponent).join('/');
+    res = await fetch(`${cfg.endpoint}/storage/v1/object/${cfg.bucket}/${encodedKey}`, {
+      method: 'GET',
+      headers: {
+        apikey: cfg.serviceRoleKey!,
+        Authorization: `Bearer ${cfg.serviceRoleKey!}`
+      }
+    });
+  }
+
+  if (!res.ok || !res.body) return false;
+  await pipeline(Readable.fromWeb(res.body as any), fs.createWriteStream(destPath));
+  return true;
 }
 
 export async function getObjectBuffer(objectKey: string): Promise<Buffer | null> {

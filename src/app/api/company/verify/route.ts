@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, hashToken, verifyPendingOtp, checkRateLimit, logSecurityEvent } from '@/lib/security';
+import { hashPassword, hashToken, verifyPendingOtp, checkRateLimit, logSecurityEvent , getTrustedClientIp } from '@/lib/security';
 import { setSalesSessionCookie, setLmsSessionCookie, setSessionCookie, AuthSessionUser, UserRole } from '@/lib/auth';
 import { sendEmail } from '@/lib/email';
 
 export async function POST(req: Request) {
   try {
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const ip = getTrustedClientIp(req);
 
     const rateLimit = await checkRateLimit(`company_verify_${ip}`, 15, 900);
     if (!rateLimit.allowed) {
