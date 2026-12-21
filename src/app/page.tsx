@@ -10,13 +10,13 @@ import { UdemyWhyUs } from '@/components/landing/UdemyWhyUs';
 import { UdemyInstructorCta } from '@/components/landing/UdemyInstructorCta';
 import { UdemyTestimonials } from '@/components/landing/UdemyTestimonials';
 import { UdemyFooter } from '@/components/landing/UdemyFooter';
-import { getPublishedCourses, getActiveCategories } from '@/lib/courses';
+import { getHomepagePublishedCourses, getActiveCategories } from '@/lib/courses';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 60;
 
 export default async function HomePage() {
   const [courses, categories] = await Promise.all([
-    getPublishedCourses(),
+    getHomepagePublishedCourses(24),
     getActiveCategories()
   ]);
 

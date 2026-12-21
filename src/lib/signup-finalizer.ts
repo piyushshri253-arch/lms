@@ -31,6 +31,9 @@ export interface PendingUserData {
   resumeMimeType?: string | null;
   resumeSize?: number | null;
   inviteToken?: string | null;
+  acceptedTerms?: boolean;
+  acceptedTermsAt?: string;
+  termsPolicyVersion?: string;
   role?: string;
   customRole?: string | null;
   platform?: string;
@@ -314,6 +317,51 @@ export async function finalizeVerifiedSignup({
       data: { userId: updatedUser.id }
     })
     .catch(() => {});
+
+  // MTL-SEC-008: Persist auditable Terms & Privacy consent record
+  const consentTimestamp = userData.acceptedTermsAt || new Date().toISOString();
+  const consentPolicyVersion = userData.termsPolicyVersion || '2026-10-01';
+  if (userData.acceptedTerms === true) {
+    await prisma.platformSetting
+      .upsert({
+        where: { key: `user_consent_${updatedUser.id}` },
+        create: {
+          key: `user_consent_${updatedUser.id}`,
+          value: JSON.stringify({
+            userId: updatedUser.id,
+            email: updatedUser.email,
+            acceptedTerms: true,
+            acceptedTermsAt: consentTimestamp,
+            termsPolicyVersion: consentPolicyVersion,
+            verificationMethod,
+            recordedAt: new Date().toISOString()
+          })
+        },
+        update: {
+          value: JSON.stringify({
+            userId: updatedUser.id,
+            email: updatedUser.email,
+            acceptedTerms: true,
+            acceptedTermsAt: consentTimestamp,
+            termsPolicyVersion: consentPolicyVersion,
+            verificationMethod,
+            recordedAt: new Date().toISOString()
+          })
+        }
+      })
+      .catch(() => {});
+
+    await createAuditLog({
+      organizationId: updatedUser.organizationId || null,
+      actorId: updatedUser.id,
+      actorEmail: updatedUser.email,
+      action: 'TERMS_ACCEPTED',
+      entity: 'User',
+      entityId: updatedUser.id,
+      description: `User accepted Terms & Privacy Policy v${consentPolicyVersion} at ${consentTimestamp} (${verificationMethod})`,
+      req
+    }).catch(() => {});
+  }
 
   if (updatedUser.organizationId) {
     await prisma.organizationMember

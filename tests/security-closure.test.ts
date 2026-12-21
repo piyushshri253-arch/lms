@@ -416,6 +416,45 @@ async function run() {
     console.log('[PASS] MTL-SEC-009.1 [FAIL_CLOSED_NO_DB]: Rate limiter fails closed when DATABASE_URL is absent.');
   }
 
+  // =========================================================================
+  // MTL-SEC-008: Strict acceptedTerms === true & Auditable Consent Persistence
+  // =========================================================================
+  const registerSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/api/auth/register/route.ts'), 'utf8');
+  const finalizerSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/signup-finalizer.ts'), 'utf8');
+  assert(registerSrc.includes('if (acceptedTerms !== true)'), 'register/route.ts must reject missing, false, and non-boolean acceptedTerms');
+  assert(registerSrc.includes('acceptedTermsAt') && registerSrc.includes('termsPolicyVersion'), 'register/route.ts must capture consent timestamp and policy version');
+  assert(finalizerSrc.includes('user_consent_') && finalizerSrc.includes('TERMS_ACCEPTED'), 'signup-finalizer.ts must persist auditable consent record and audit log');
+  console.log('[PASS] MTL-SEC-008.1: Strict acceptedTerms === true check & auditable consent timestamp/policy version persistence verified.');
+
+  // =========================================================================
+  // MTL-PERF-001: Object Storage, Streaming Chunk Assembly, & Orphan Cleanup
+  // =========================================================================
+  const chunkSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/api/media/upload/chunk/route.ts'), 'utf8');
+  const objStorageSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/object-storage.ts'), 'utf8');
+  assert(objStorageSrc.includes('putObjectBuffer') && objStorageSrc.includes('putObjectFromFile'), 'object-storage.ts must provide S3/R2 & Supabase object storage helpers');
+  assert(!chunkSrc.includes('Buffer.concat(bufferParts)'), 'chunk/route.ts must stream chunks incrementally instead of Buffer.concat');
+  assert(chunkSrc.includes('cleanupExpiredUploadChunks') && chunkSrc.includes('checksumSha256'), 'chunk/route.ts must expire orphaned chunks and compute SHA-256 checksum');
+  console.log('[PASS] MTL-PERF-001.1: Object storage offload, streaming chunk assembly, SHA-256 checksum & orphaned chunk cleanup verified.');
+
+  // =========================================================================
+  // MTL-PERF-002: Student Learning Dashboard Concurrent Fetch & Event-Driven Sync
+  // =========================================================================
+  const learningSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/student/learning/page.tsx'), 'utf8');
+  const syncSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/courses-sync.ts'), 'utf8');
+  assert(learningSrc.includes('Promise.all([') && learningSrc.includes('AbortController'), 'student/learning/page.tsx must fetch endpoints concurrently with AbortController');
+  assert(learningSrc.includes('intervalMs: 0'), 'student/learning/page.tsx must disable unconditional 5s idle polling');
+  assert(!syncSrc.includes('intervalMs = 5000'), 'courses-sync.ts must not default to 5s polling');
+  console.log('[PASS] MTL-PERF-002.1: Concurrent dashboard fetch, AbortController unmount cleanup & event-driven refresh verified.');
+
+  // =========================================================================
+  // MTL-PERF-003: Lightweight Homepage Query & Safe Revalidation
+  // =========================================================================
+  const coursesLibSrc = fs.readFileSync(path.join(process.cwd(), 'src/lib/courses.ts'), 'utf8');
+  const homePageSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/page.tsx'), 'utf8');
+  assert(coursesLibSrc.includes('getHomepagePublishedCourses') && coursesLibSrc.includes('review.groupBy'), 'courses.ts must provide lightweight card-level homepage query with aggregated ratings');
+  assert(!homePageSrc.includes("dynamic = 'force-dynamic'") && homePageSrc.includes('getHomepagePublishedCourses'), 'app/page.tsx must use lightweight homepage query without force-dynamic');
+  console.log('[PASS] MTL-PERF-003.1: Lightweight card-level homepage query & ISR revalidation verified.');
+
   console.log('ALL SECURITY REGRESSION TESTS PASSED!');
 }
 

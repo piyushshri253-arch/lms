@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { UdemyNavbar } from '@/components/layout/UdemyNavbar';
@@ -42,48 +42,48 @@ function StudentLearningContent() {
     }
   }, [searchParams]);
 
-  // Load student enrolled courses, certificates, orders, and announcements
-  const loadStudentData = async (silent = false) => {
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Load student enrolled courses, certificates, orders, and announcements concurrently
+  const loadStudentData = useCallback(async (silent = false) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const { signal } = controller;
+
     if (!silent) {
       setIsLoading(true);
     }
     try {
-      // 1. Fetch Enrolled Courses
-      const coursesRes = await fetch('/api/student/courses');
-      if (coursesRes.ok) {
-        const data = await coursesRes.json();
-        if (data.courses) setCourses(data.courses);
-      }
+      const [coursesRes, certsRes, ordersRes, notifsRes] = await Promise.all([
+        fetch('/api/student/courses', { signal }),
+        fetch('/api/student/certificates', { signal }),
+        fetch('/api/student/orders', { signal }),
+        fetch('/api/notifications', { signal })
+      ]);
 
-      // 2. Fetch Certificates
-      const certsRes = await fetch('/api/student/certificates');
-      if (certsRes.ok) {
-        const data = await certsRes.json();
-        if (data.certificates) setCertificates(data.certificates);
-      }
+      const [coursesData, certsData, ordersData, notifsData] = await Promise.all([
+        coursesRes.ok ? coursesRes.json() : null,
+        certsRes.ok ? certsRes.json() : null,
+        ordersRes.ok ? ordersRes.json() : null,
+        notifsRes.ok ? notifsRes.json() : null
+      ]);
 
-      // 3. Fetch Orders & Invoices
-      const ordersRes = await fetch('/api/student/orders');
-      if (ordersRes.ok) {
-        const data = await ordersRes.json();
-        if (data.orders) setOrders(data.orders);
-      }
-
-      // 4. Fetch Announcements & Notifications
-      const notifsRes = await fetch('/api/notifications');
-      if (notifsRes.ok) {
-        const data = await notifsRes.json();
-        if (data.notifications) setNotifications(data.notifications);
-        if (typeof data.unreadCount === 'number') setUnreadCount(data.unreadCount);
-      }
-    } catch (err) {
+      if (signal.aborted) return;
+      if (coursesData?.courses) setCourses(coursesData.courses);
+      if (certsData?.certificates) setCertificates(certsData.certificates);
+      if (ordersData?.orders) setOrders(ordersData.orders);
+      if (notifsData?.notifications) setNotifications(notifsData.notifications);
+      if (typeof notifsData?.unreadCount === 'number') setUnreadCount(notifsData.unreadCount);
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       console.error('Error loading student dashboard:', err);
     } finally {
-      if (!silent) {
+      if (!silent && !signal.aborted) {
         setIsLoading(false);
       }
     }
-  };
+  }, []);
 
   const handleMarkAsRead = async (id?: string) => {
     try {
@@ -104,11 +104,15 @@ function StudentLearningContent() {
     } catch {}
   };
 
-  useCoursesAutoRefresh(loadStudentData, { intervalMs: 5000, enabled: true });
+  // Event-driven refresh (focus/visibility/cross-tab) without idle polling
+  useCoursesAutoRefresh(loadStudentData, { intervalMs: 0, enabled: true });
 
   useEffect(() => {
     loadStudentData();
-  }, []);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [loadStudentData]);
 
   // Filtered and sorted courses
   const filteredCourses = courses

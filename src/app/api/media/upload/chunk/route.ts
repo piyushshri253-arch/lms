@@ -13,6 +13,14 @@ import { ensureVideoUploadDir } from '@/lib/mediaStorage';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import crypto from 'crypto';
+import {
+  getObjectStorageConfig,
+  putObjectBuffer,
+  putObjectFromFile,
+  getObjectBuffer,
+  deleteObjectKey
+} from '@/lib/object-storage';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -23,6 +31,28 @@ const ALLOWED_VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.m4v', '.mkv', '.avi
 const MAX_TOTAL_CHUNKS = 500;
 const MAX_CHUNK_BYTES = 10 * 1024 * 1024; // 10 MB per chunk
 const MAX_TOTAL_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB per video upload
+const CHUNK_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours for orphaned chunks
+const OBJECT_STORAGE_PREFIX = 'OBJECT_STORAGE:';
+
+async function cleanupExpiredUploadChunks() {
+  try {
+    const cutoff = new Date(Date.now() - CHUNK_EXPIRY_MS);
+    const expired = await prisma.videoUploadChunk.findMany({
+      where: { createdAt: { lt: cutoff } },
+      take: 100,
+      select: { id: true, data: true }
+    });
+    if (expired.length === 0) return;
+    for (const row of expired) {
+      if (row.data?.startsWith(OBJECT_STORAGE_PREFIX)) {
+        await deleteObjectKey(row.data.slice(OBJECT_STORAGE_PREFIX.length));
+      }
+    }
+    await prisma.videoUploadChunk.deleteMany({
+      where: { id: { in: expired.map((e) => e.id) } }
+    });
+  } catch {}
+}
 const OWNER_SETTING_PREFIX = 'upload_chunk_owner_';
 const FINALIZE_LOCK_PREFIX = 'upload_chunk_finalize_';
 
@@ -257,9 +287,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const chunkBase64 = chunkBuffer.toString('base64');
+    const hasObjectStorage = Boolean(getObjectStorageConfig());
+    let persistedChunkData: string;
+    if (hasObjectStorage) {
+      const chunkObjectKey = `chunks/${uploadId}/chunk_${String(chunkIndex).padStart(5, '0')}`;
+      await putObjectBuffer(chunkObjectKey, chunkBuffer, 'application/octet-stream');
+      persistedChunkData = `${OBJECT_STORAGE_PREFIX}${chunkObjectKey}`;
+    } else {
+      persistedChunkData = chunkBuffer.toString('base64');
+    }
 
-    // 2. Persist chunk in central database (Supabase PostgreSQL)
+    // Best-effort cleanup of abandoned chunks older than 24h
+    void cleanupExpiredUploadChunks();
+
+    // 2. Persist chunk metadata (and DB fallback payload only when object storage is not configured)
     await prisma.videoUploadChunk.upsert({
       where: {
         uploadId_chunkIndex: {
@@ -268,7 +309,7 @@ export async function POST(req: NextRequest) {
         }
       },
       update: {
-        data: chunkBase64,
+        data: persistedChunkData,
         sizeBytes: chunkBuffer.length,
         fileName: originalFileName,
         totalChunks
@@ -277,7 +318,7 @@ export async function POST(req: NextRequest) {
         uploadId,
         chunkIndex,
         totalChunks,
-        data: chunkBase64,
+        data: persistedChunkData,
         sizeBytes: chunkBuffer.length,
         fileName: originalFileName
       }
@@ -392,19 +433,70 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const bufferParts = allChunks.map((c) => Buffer.from(c.data, 'base64'));
-      const finalBuffer = Buffer.concat(bufferParts);
+      // Stream chunks incrementally into a temp file to keep memory bounded
+      const assembledTmpPath = path.join(os.tmpdir(), `assembled_${uploadId}_${Date.now()}${ext}`);
+      const sha256Hash = crypto.createHash('sha256');
+      let assembledSizeBytes = 0;
+      const headerChunks: Buffer[] = [];
+      let headerCollected = 0;
 
-      if (finalBuffer.length > MAX_TOTAL_UPLOAD_BYTES) {
-        return NextResponse.json(
-          { error: `Assembled upload exceeds maximum quota of ${MAX_TOTAL_UPLOAD_BYTES / (1024 * 1024)} MB.` },
-          { status: 413 }
-        );
+      const writeStream = fs.createWriteStream(assembledTmpPath);
+      try {
+        for (const chunkMeta of allChunks) {
+          let partBuf: Buffer;
+          if (chunkMeta.data.startsWith(OBJECT_STORAGE_PREFIX)) {
+            const fetched = await getObjectBuffer(chunkMeta.data.slice(OBJECT_STORAGE_PREFIX.length));
+            if (!fetched) {
+              throw new Error(`Missing object storage chunk ${chunkMeta.chunkIndex}`);
+            }
+            partBuf = fetched;
+          } else {
+            partBuf = Buffer.from(chunkMeta.data, 'base64');
+          }
+
+          assembledSizeBytes += partBuf.length;
+          if (assembledSizeBytes > MAX_TOTAL_UPLOAD_BYTES) {
+            writeStream.destroy();
+            await fs.promises.unlink(assembledTmpPath).catch(() => {});
+            return NextResponse.json(
+              { error: `Assembled upload exceeds maximum quota of ${MAX_TOTAL_UPLOAD_BYTES / (1024 * 1024)} MB.` },
+              { status: 413 }
+            );
+          }
+
+          sha256Hash.update(partBuf);
+          if (headerCollected < 4096) {
+            const needed = Math.min(partBuf.length, 4096 - headerCollected);
+            headerChunks.push(partBuf.subarray(0, needed));
+            headerCollected += needed;
+          }
+
+          await new Promise<void>((resolve, reject) => {
+            if (!writeStream.write(partBuf)) {
+              writeStream.once('drain', resolve);
+              writeStream.once('error', reject);
+            } else {
+              resolve();
+            }
+          });
+        }
+        await new Promise<void>((resolve, reject) => {
+          writeStream.end(() => resolve());
+          writeStream.on('error', reject);
+        });
+      } catch (streamErr) {
+        writeStream.destroy();
+        await fs.promises.unlink(assembledTmpPath).catch(() => {});
+        throw streamErr;
       }
 
-      // Validate actual assembled file content (magic bytes)
-      const contentCheck = validateUploadedFileContent(finalBuffer, ext);
+      const checksumSha256 = sha256Hash.digest('hex');
+      const headerBuffer = Buffer.concat(headerChunks);
+
+      // Validate actual assembled file content (magic bytes) from header
+      const contentCheck = validateUploadedFileContent(headerBuffer, ext);
       if (!contentCheck.valid) {
+        await fs.promises.unlink(assembledTmpPath).catch(() => {});
         return NextResponse.json({ error: contentCheck.error }, { status: 400 });
       }
 
@@ -415,29 +507,49 @@ export async function POST(req: NextRequest) {
           .trim()
           .replace(/\s+/g, '_') || 'lecture_video';
       const safeFilename = `${Date.now()}_${cleanBase}${ext}`;
-      const publicVideoUrl = `/uploads/videos/${safeFilename}`;
+      let publicVideoUrl = `/uploads/videos/${safeFilename}`;
+      let storedObjectRef: string | null = null;
+      let persistedToStorageOrDisk = false;
 
-      await prisma.videoUploadChunk.updateMany({
-        where: { uploadId },
-        data: { fileName: safeFilename }
-      });
+      if (hasObjectStorage) {
+        const uploadedObj = await putObjectFromFile(
+          `media/${safeFilename}`,
+          assembledTmpPath,
+          'video/mp4'
+        );
+        if (uploadedObj) {
+          storedObjectRef = `${OBJECT_STORAGE_PREFIX}${uploadedObj.key}`;
+          if (uploadedObj.publicUrl) {
+            publicVideoUrl = uploadedObj.publicUrl;
+          }
+          persistedToStorageOrDisk = true;
+        }
+      }
 
-      let persistedToDisk = false;
       try {
         const uploadDir = ensureVideoUploadDir();
         const filePath = path.join(uploadDir, safeFilename);
-        await fs.promises.writeFile(filePath, finalBuffer);
-        persistedToDisk = true;
+        await fs.promises.copyFile(assembledTmpPath, filePath);
+        persistedToStorageOrDisk = true;
       } catch {}
 
+      const finalTmpPath = path.join(os.tmpdir(), safeFilename);
       try {
-        const tmpPath = path.join(os.tmpdir(), safeFilename);
-        await fs.promises.writeFile(tmpPath, finalBuffer);
-        persistedToDisk = true;
-      } catch {}
+        await fs.promises.rename(assembledTmpPath, finalTmpPath);
+        persistedToStorageOrDisk = true;
+      } catch {
+        await fs.promises.copyFile(assembledTmpPath, finalTmpPath).then(() => {
+          persistedToStorageOrDisk = true;
+        }).catch(() => {});
+        await fs.promises.unlink(assembledTmpPath).catch(() => {});
+      }
 
-      const base64Data = finalBuffer.length <= 10 * 1024 * 1024 ? finalBuffer.toString('base64') : null;
-      if (!persistedToDisk && !base64Data) {
+      // Avoid storing redundant base64 in PostgreSQL when object storage or disk persistence succeeded
+      let base64Data: string | null = storedObjectRef;
+      if (!persistedToStorageOrDisk && assembledSizeBytes <= 10 * 1024 * 1024) {
+        base64Data = (await fs.promises.readFile(finalTmpPath)).toString('base64');
+      }
+      if (!persistedToStorageOrDisk && !base64Data) {
         return NextResponse.json({ error: 'Failed to persist assembled video file.' }, { status: 500 });
       }
 
@@ -466,9 +578,9 @@ export async function POST(req: NextRequest) {
           name: assetName,
           url: publicVideoUrl,
           type: 'VIDEO',
-          provider: 'DIRECT_UPLOAD',
+          provider: storedObjectRef ? 'OBJECT_STORAGE' : 'DIRECT_UPLOAD',
           format: ext.replace('.', '') || 'mp4',
-          sizeBytes: finalBuffer.length,
+          sizeBytes: assembledSizeBytes,
           durationSeconds,
           durationText,
           status: 'READY',
@@ -480,6 +592,14 @@ export async function POST(req: NextRequest) {
         }
       });
 
+      // Clean up temporary chunk rows & object storage chunks now that final asset is persisted
+      for (const chunkMeta of allChunks) {
+        if (chunkMeta.data.startsWith(OBJECT_STORAGE_PREFIX)) {
+          await deleteObjectKey(chunkMeta.data.slice(OBJECT_STORAGE_PREFIX.length));
+        }
+      }
+      await prisma.videoUploadChunk.deleteMany({ where: { uploadId } }).catch(() => {});
+
       if (existingOwner) {
         await prisma.platformSetting.update({
           where: { key: `${OWNER_SETTING_PREFIX}${uploadId}` },
@@ -488,7 +608,8 @@ export async function POST(req: NextRequest) {
               ...existingOwner,
               finalized: true,
               finalizedUrl: publicVideoUrl,
-              finalizedAssetId: mediaAsset.id
+              finalizedAssetId: mediaAsset.id,
+              checksumSha256
             })
           }
         });
@@ -500,6 +621,7 @@ export async function POST(req: NextRequest) {
         message: 'Video uploaded and assembled successfully.',
         videoUrl: publicVideoUrl,
         fileName: originalFileName,
+        checksumSha256,
         durationText,
         durationSeconds,
         asset: mediaAsset

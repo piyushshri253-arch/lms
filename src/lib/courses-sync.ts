@@ -52,15 +52,15 @@ interface UseCoursesAutoRefreshOptions {
 
 /**
  * React hook to automatically keep courses data fresh across all tabs and status transitions:
- * - Silent background polling every 5s (only when browser tab is visible)
  * - Immediate refresh on window focus / tab visibility change
  * - Instant cross-tab real-time sync via BroadcastChannel & LocalStorage events
+ * - Optional periodic background polling (default 60s; pass intervalMs <= 0 for pure event-driven mode)
  */
 export function useCoursesAutoRefresh(
   onRefresh: (silent?: boolean) => void | Promise<void>,
   options?: UseCoursesAutoRefreshOptions
 ) {
-  const { intervalMs = 5000, enabled = true } = options || {};
+  const { intervalMs = 60000, enabled = true } = options || {};
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
 
@@ -77,12 +77,15 @@ export function useCoursesAutoRefresh(
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
-    // 2. Periodic background polling every `intervalMs` (default 5s) while page is visible
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        onRefreshRef.current(true);
-      }
-    }, intervalMs);
+    // 2. Optional periodic background polling when intervalMs > 0 and page is visible
+    const timer =
+      intervalMs > 0
+        ? setInterval(() => {
+            if (document.visibilityState === 'visible') {
+              onRefreshRef.current(true);
+            }
+          }, intervalMs)
+        : null;
 
     // 3. BroadcastChannel listener for instant cross-tab notification
     let bc: BroadcastChannel | null = null;
@@ -114,7 +117,7 @@ export function useCoursesAutoRefresh(
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       if (bc) {
         try {
           bc.close();

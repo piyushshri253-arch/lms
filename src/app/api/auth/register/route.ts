@@ -49,14 +49,19 @@ export async function POST(req: NextRequest) {
       acceptedTerms
     } = body;
 
-    if (acceptedTerms === false) {
+    if (acceptedTerms !== true) {
       return NextResponse.json(
         {
-          error: 'You must accept the Terms & Conditions and Privacy & Data Protection Policy to sign up.'
+          error: 'You must explicitly accept the Terms & Conditions and Privacy & Data Protection Policy (acceptedTerms: true) to sign up.'
         },
         { status: 400 }
       );
     }
+
+    const acceptedTermsAt = new Date().toISOString();
+    const termsPolicyVersion = typeof body.termsPolicyVersion === 'string' && body.termsPolicyVersion.trim()
+      ? body.termsPolicyVersion.trim().slice(0, 64)
+      : '2026-10-01';
 
     // 1. Determine Registration Mode:
     // - If called from Student /register (rawRole omitted or 'STUDENT'), preserve 100% original Student signup behavior!
@@ -356,6 +361,9 @@ export async function POST(req: NextRequest) {
       resumeMimeType: resumeMimeType || 'application/pdf',
       resumeSize: resumeSize || 0,
       inviteToken: inviteToken || null,
+      acceptedTerms: true,
+      acceptedTermsAt,
+      termsPolicyVersion,
       role: normalizedRole,
       customRole:
         normalizedRole === 'REVIEWER'
