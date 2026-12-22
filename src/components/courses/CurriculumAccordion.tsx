@@ -9,11 +9,13 @@ import { cleanSectionTitle, generateCurriculumDisplayMap } from '@/lib/course-fo
 interface CurriculumAccordionProps {
   modules: CourseModule[];
   courseSlug: string;
+  onPreviewLesson?: (lesson: any) => void;
 }
 
 export const CurriculumAccordion: React.FC<CurriculumAccordionProps> = ({
   modules,
-  courseSlug
+  courseSlug,
+  onPreviewLesson
 }) => {
   const [expandedModuleIds, setExpandedModuleIds] = useState<string[]>([
     modules[0]?.id || 'mod-1'
@@ -134,12 +136,22 @@ export const CurriculumAccordion: React.FC<CurriculumAccordionProps> = ({
                             {lesson.duration || (isArticle ? 'Article' : isQuiz ? 'Quiz' : '10:00')}
                           </span>
                           {!lesson.locked && (
-                            <Link
-                              href={`/learn/${courseSlug}`}
-                              className="text-xs font-bold text-primary hover:underline"
-                            >
-                              Preview
-                            </Link>
+                            onPreviewLesson ? (
+                              <button
+                                type="button"
+                                onClick={() => onPreviewLesson(lesson)}
+                                className="text-xs font-bold text-primary hover:underline cursor-pointer"
+                              >
+                                Preview
+                              </button>
+                            ) : (
+                              <Link
+                                href={`/learn/${courseSlug}`}
+                                className="text-xs font-bold text-primary hover:underline"
+                              >
+                                Preview
+                              </Link>
+                            )
                           )}
                         </div>
                       </div>

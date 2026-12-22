@@ -32,6 +32,13 @@ function CourseDetailsContent() {
   const [newComment, setNewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
+  // Guest Course Preview Modal state
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [previewLesson, setPreviewLesson] = useState<any>(null);
+  const [previewStreamData, setPreviewStreamData] = useState<any>(null);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
   const courseSlug = (params?.id as string) || '';
 
   const fetchCourse = async () => {
@@ -239,6 +246,82 @@ function CourseDetailsContent() {
     }
   }, [searchParams, currentUser, course, isEnrolled, isCheckingOut]);
 
+  const openGuestPreviewModal = async (targetLesson?: any) => {
+    const allSecs = courseData?.sections || [];
+    const freeLessons = allSecs.flatMap((s: any) => s.lessons || []).filter((l: any) => l.isFree);
+    const chosen = targetLesson || freeLessons[0] || allSecs[0]?.lessons?.[0];
+    if (!chosen) {
+      showToast({
+        title: 'Preview Unavailable',
+        description: 'No preview lectures are currently available for this course.',
+        type: 'info'
+      });
+      return;
+    }
+    setPreviewLesson(chosen);
+    setIsPreviewOpen(true);
+    setIsPreviewLoading(true);
+    setPreviewError(null);
+    setPreviewStreamData(null);
+    try {
+      const res = await fetch(`/api/lessons/${encodeURIComponent(chosen.id)}/stream`);
+      const data = await res.json();
+      if (!res.ok || !data?.allowed) {
+        setPreviewError(data?.error || 'This lecture requires enrollment.');
+      } else {
+        setPreviewStreamData(data);
+      }
+    } catch {
+      setPreviewError('Failed to load preview stream.');
+    } finally {
+      setIsPreviewLoading(false);
+    }
+  };
+
+  const handlePreviewLessonClick = (lesson: any) => {
+    if (currentUser) {
+      router.push(`/learn/${courseData?.slug || courseSlug}`);
+      return;
+    }
+    void openGuestPreviewModal(lesson);
+  };
+
+  const handleCourseHeroPreviewClick = () => {
+    if (isEnrolled) {
+      router.push(`/learn/${courseData?.slug || courseSlug}`);
+      return;
+    }
+    const hasFreeLesson = (courseData?.sections || []).some((s: any) =>
+      (s.lessons || []).some((l: any) => l.isFree)
+    );
+    if (hasFreeLesson) {
+      if (currentUser) {
+        router.push(`/learn/${courseData?.slug || courseSlug}`);
+      } else {
+        void openGuestPreviewModal();
+      }
+      return;
+    }
+    if (courseData?.price === 0) {
+      if (!currentUser) {
+        showToast({
+          title: 'Sign In Required',
+          description: 'Please sign in or create an account to enroll for free.',
+          type: 'info'
+        });
+        router.push(`/login?callbackUrl=${encodeURIComponent(`/courses/${courseData?.slug || courseSlug}?autoEnroll=true`)}`);
+      } else {
+        void handleFreeEnroll();
+      }
+    } else {
+      showToast({
+        title: 'Enrollment Required',
+        description: 'Please purchase or enroll in this course to access the lectures.',
+        type: 'info'
+      });
+    }
+  };
+
   if (isLoading) {
     return (
       <div className="bg-white text-[#2d2f31] min-h-screen flex flex-col antialiased">
@@ -404,28 +487,7 @@ function CourseDetailsContent() {
                 </div>
               )}
               <div
-                onClick={() => {
-                  if (isEnrolled) {
-                    router.push(`/learn/${course.slug || course.id}`);
-                  } else if (course.price === 0) {
-                    if (!currentUser) {
-                      showToast({
-                        title: 'Sign In Required',
-                        description: 'Please sign in or create an account to enroll for free.',
-                        type: 'info'
-                      });
-                      router.push(`/login?callbackUrl=${encodeURIComponent(`/courses/${course.slug || course.id}?autoEnroll=true`)}`);
-                    } else {
-                      handleFreeEnroll();
-                    }
-                  } else {
-                    showToast({
-                      title: 'Enrollment Required',
-                      description: 'Please purchase or enroll in this course to access the lectures.',
-                      type: 'info'
-                    });
-                  }
-                }}
+                onClick={handleCourseHeroPreviewClick}
                 className="absolute inset-0 z-20 bg-black/25 group-hover:bg-black/15 transition-colors flex items-center justify-center cursor-pointer"
               >
                 <div className="w-14 h-14 bg-surface-container-lowest/90 backdrop-blur-sm rounded-full flex items-center justify-center shadow-lg group-hover:scale-110 group-hover:text-primary transition-all duration-300">
@@ -601,6 +663,7 @@ function CourseDetailsContent() {
           <CurriculumAccordion
             modules={modules}
             courseSlug={course.slug || course.id}
+            onPreviewLesson={handlePreviewLessonClick}
           />
 
           {/* Before You Begin & Who This Course Is For */}
@@ -833,28 +896,7 @@ function CourseDetailsContent() {
                 </div>
               )}
               <div
-                onClick={() => {
-                  if (isEnrolled) {
-                    router.push(`/learn/${course.slug || course.id}`);
-                  } else if (course.price === 0) {
-                    if (!currentUser) {
-                      showToast({
-                        title: 'Sign In Required',
-                        description: 'Please sign in or create an account to enroll for free.',
-                        type: 'info'
-                      });
-                      router.push(`/login?callbackUrl=${encodeURIComponent(`/courses/${course.slug || course.id}?autoEnroll=true`)}`);
-                    } else {
-                      handleFreeEnroll();
-                    }
-                  } else {
-                    showToast({
-                      title: 'Enrollment Required',
-                      description: 'Please purchase or enroll in this course to access the lectures.',
-                      type: 'info'
-                    });
-                  }
-                }}
+                onClick={handleCourseHeroPreviewClick}
                 className="absolute inset-0 z-20 bg-black/25 group-hover:bg-black/15 transition-colors flex items-center justify-center cursor-pointer"
               >
                 <div
@@ -1123,6 +1165,109 @@ function CourseDetailsContent() {
             >
               <Icon name={isCheckingOut ? 'sync' : 'lock'} size={16} className={isCheckingOut ? 'animate-spin' : ''} />
               <span>{isCheckingOut ? 'Processing Order...' : `Pay $${finalTotal} & Enroll`}</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Course Preview Popup Modal (for non-logged-in / guest visitors) */}
+      <Modal
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        title={`Course Preview — ${previewLesson?.title || course.title}`}
+      >
+        <div className="space-y-4">
+          <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center">
+            {isPreviewLoading ? (
+              <div className="flex flex-col items-center gap-2 text-slate-300 text-xs">
+                <Icon name="sync" size={24} className="animate-spin text-primary" />
+                <span>Loading preview...</span>
+              </div>
+            ) : previewError ? (
+              <div className="p-6 text-center space-y-2">
+                <Icon name="lock" size={28} className="text-amber-400 mx-auto" />
+                <p className="text-sm font-semibold text-white">{previewError}</p>
+              </div>
+            ) : previewStreamData?.videoUrl ? (
+              <video
+                key={previewStreamData.videoUrl}
+                src={previewStreamData.videoUrl}
+                controls
+                autoPlay
+                controlsList="nodownload"
+                onContextMenu={(e) => e.preventDefault()}
+                className="w-full h-full object-contain bg-black"
+              />
+            ) : previewStreamData?.pdfUrl ? (
+              <iframe
+                src={previewStreamData.pdfUrl}
+                title={previewLesson?.title || 'Preview Document'}
+                className="w-full h-full bg-white"
+              />
+            ) : previewStreamData?.content ? (
+              <div className="w-full h-full overflow-y-auto p-5 bg-white text-slate-800 text-sm leading-relaxed text-left">
+                <div dangerouslySetInnerHTML={{ __html: previewStreamData.content }} />
+              </div>
+            ) : (
+              <div className="p-6 text-center space-y-2 text-slate-300">
+                <Icon name="play_circle" size={32} className="text-primary mx-auto" />
+                <p className="text-sm font-semibold text-white">
+                  {previewLesson?.title || 'Free Preview Lecture'}
+                </p>
+                <p className="text-xs text-slate-400">
+                  Preview video has not been uploaded for this lecture yet.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="max-h-44 overflow-y-auto border border-outline-variant rounded-xl divide-y divide-outline-variant/60">
+            {(course.sections || []).flatMap((sec: any) => sec.lessons || []).map((les: any) => {
+              const unlocked = Boolean(les.isFree);
+              const isSelected = previewLesson?.id === les.id;
+              return (
+                <button
+                  key={les.id}
+                  type="button"
+                  disabled={!unlocked}
+                  onClick={() => unlocked && openGuestPreviewModal(les)}
+                  className={`w-full px-3.5 py-2.5 flex items-center justify-between text-left text-xs transition-colors ${
+                    isSelected
+                      ? 'bg-primary/10 text-primary font-bold'
+                      : unlocked
+                      ? 'hover:bg-surface-container-low text-on-surface cursor-pointer'
+                      : 'text-on-surface-variant/60 cursor-not-allowed'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate pr-2">
+                    <Icon name={unlocked ? 'play_circle' : 'lock'} size={15} className={unlocked ? 'text-primary' : 'text-outline'} />
+                    <span className="truncate">{les.title}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] font-semibold">
+                    {unlocked ? 'Free Preview' : 'Locked'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <span className="text-xs text-on-surface-variant">
+              Purchase course to unlock all {modules.reduce((s: number, m: any) => s + m.lessons.length, 0)} lectures.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setIsPreviewOpen(false);
+                if (course.price === 0) {
+                  router.push(`/login?callbackUrl=${encodeURIComponent(`/courses/${course.slug || course.id}?autoEnroll=true`)}`);
+                } else {
+                  setIsCheckoutOpen(true);
+                }
+              }}
+              className="px-4 py-2 text-xs font-bold rounded-xl bg-primary text-on-primary hover:bg-primary-container cursor-pointer shrink-0"
+            >
+              {course.price === 0 ? 'Enroll Free' : 'Buy Course'}
             </button>
           </div>
         </div>
