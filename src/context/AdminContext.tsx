@@ -55,7 +55,7 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   useEffect(() => {
     if (!currentUser) return;
     let active = true;
-    fetch('/api/super-admin/module-permissions')
+    fetch('/api/super-admin/user-module-permissions?self=1')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data?.modules) {

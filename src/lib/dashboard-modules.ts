@@ -220,3 +220,33 @@ export const DASHBOARD_MODULES: DashboardModuleDef[] = [
 export const DEFAULT_MODULE_VISIBILITY: Record<string, boolean> = Object.fromEntries(
   DASHBOARD_MODULES.map((m) => [m.key, true])
 );
+
+export interface PortalModuleItem {
+  key: string;
+  label: string;
+  description: string;
+  icon: string;
+}
+
+export const INSTRUCTOR_PORTAL_MODULES: PortalModuleItem[] = [
+  { key: 'instructor.dashboard', label: 'Dashboard', description: 'Instructor overview & key stats.', icon: 'dashboard' },
+  { key: 'instructor.profile', label: 'My Profile', description: 'Bio, avatar, and personal info.', icon: 'person' },
+  { key: 'instructor.courses', label: 'My Courses', description: 'View and manage authored courses.', icon: 'menu_book' },
+  { key: 'instructor.create_course', label: 'Create Course', description: 'Course builder to create new courses.', icon: 'add_circle' },
+  { key: 'instructor.course_versions', label: 'Course Versions', description: 'Draft versions & update history.', icon: 'account_tree' },
+  { key: 'instructor.course_seo', label: 'Courses SEO & Ads', description: 'SEO metadata & ad settings.', icon: 'public' },
+  { key: 'instructor.questions', label: 'Student Q&A', description: 'Answer student questions on courses.', icon: 'forum' },
+  { key: 'instructor.announcements', label: 'Announcements', description: 'Post updates to enrolled students.', icon: 'campaign' },
+  { key: 'instructor.students', label: 'Students', description: 'View enrolled students list.', icon: 'groups' },
+  { key: 'instructor.bank_details', label: 'Bank Details', description: 'Manage payout bank & KYC details.', icon: 'account_balance' },
+  { key: 'instructor.earnings', label: 'Earnings', description: 'View revenue & transaction history.', icon: 'payments' },
+  { key: 'instructor.payouts', label: 'Payouts', description: 'View and request instructor payouts.', icon: 'account_balance_wallet' },
+  { key: 'instructor.notifications', label: 'Notifications', description: 'Real-time alerts and updates.', icon: 'notifications' },
+  { key: 'instructor.support', label: 'Support & Help', description: 'Raise and track support tickets.', icon: 'support_agent' },
+  { key: 'instructor.settings', label: 'Settings', description: 'Account & portal preferences.', icon: 'settings' }
+];
+
+export const DEFAULT_INSTRUCTOR_MODULES: Record<string, boolean> = Object.fromEntries(
+  INSTRUCTOR_PORTAL_MODULES.map((m) => [m.key, true])
+);
+

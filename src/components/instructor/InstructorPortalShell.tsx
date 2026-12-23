@@ -61,6 +61,7 @@ function InstructorPortalShellInner({
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [moduleVisibility, setModuleVisibility] = useState<Record<string, boolean>>({});
   const [cachedUser, setCachedUser] = useState<{
     name?: string;
     avatar?: string | null;
@@ -84,11 +85,30 @@ function InstructorPortalShellInner({
     };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
+    window.addEventListener('morena_user_modules_updated', handleModuleRefresh);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('morena_user_modules_updated', handleModuleRefresh);
     };
   }, []);
+
+  const loadSelfModulePermissions = () => {
+    fetch('/api/super-admin/user-module-permissions?self=1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.modules) setModuleVisibility(data.modules);
+      })
+      .catch(() => {});
+  };
+
+  const handleModuleRefresh = () => {
+    loadSelfModulePermissions();
+  };
+
+  useEffect(() => {
+    loadSelfModulePermissions();
+  }, [currentUser?.id]);
 
   useEffect(() => {
     try {
@@ -175,18 +195,21 @@ function InstructorPortalShellInner({
 
   const navItems = [
     {
+      moduleKey: 'instructor.dashboard',
       label: 'Dashboard',
       href: '/instructor/dashboard',
       icon: LayoutDashboard,
       isActive: pathname === '/instructor/dashboard'
     },
     {
+      moduleKey: 'instructor.profile',
       label: 'My Profile',
       href: '/instructor/profile',
       icon: User,
       isActive: pathname === '/instructor/profile'
     },
     {
+      moduleKey: 'instructor.courses',
       label: 'My Courses',
       href: '/instructor/courses',
       icon: BookOpen,
@@ -197,6 +220,7 @@ function InstructorPortalShellInner({
         currentTab !== 'notifications'
     },
     {
+      moduleKey: 'instructor.create_course',
       label: 'Create Course',
       href: '/instructor/courses/builder?new=true',
       icon: PlusCircle,
@@ -207,12 +231,14 @@ function InstructorPortalShellInner({
         !searchParams?.get('slug')
     },
     {
+      moduleKey: 'instructor.course_versions',
       label: 'Course Versions',
       href: '/instructor/course-versions',
       icon: GitBranch,
       isActive: pathname?.startsWith('/instructor/course-versions') || false
     },
     {
+      moduleKey: 'instructor.course_seo',
       label: 'Courses SEO & Ads',
       href: '/instructor/course-seo',
       icon: Globe,
@@ -222,60 +248,69 @@ function InstructorPortalShellInner({
         false
     },
     {
+      moduleKey: 'instructor.questions',
       label: 'Student Q&A',
       href: '/instructor/questions',
       icon: MessageSquare,
       isActive: pathname?.startsWith('/instructor/questions') || false
     },
     {
+      moduleKey: 'instructor.announcements',
       label: 'Announcements',
       href: '/instructor/announcements',
       icon: Megaphone,
       isActive: pathname?.startsWith('/instructor/announcements') || false
     },
     {
+      moduleKey: 'instructor.students',
       label: 'Students',
       href: '/instructor?tab=students',
       icon: Users,
       isActive: pathname === '/instructor' && currentTab === 'students'
     },
     {
+      moduleKey: 'instructor.bank_details',
       label: 'Bank Details',
       href: '/instructor/bank-details',
       icon: Landmark,
       isActive: pathname === '/instructor/bank-details'
     },
     {
+      moduleKey: 'instructor.earnings',
       label: 'Earnings',
       href: '/instructor/earnings',
       icon: DollarSign,
       isActive: pathname === '/instructor/earnings' || pathname === '/instructor/transactions'
     },
     {
+      moduleKey: 'instructor.payouts',
       label: 'Payouts',
       href: '/instructor/payouts',
       icon: Wallet,
       isActive: pathname === '/instructor/payouts'
     },
     {
+      moduleKey: 'instructor.notifications',
       label: 'Notifications',
       href: '/instructor?tab=notifications',
       icon: Bell,
       isActive: pathname === '/instructor' && currentTab === 'notifications'
     },
     {
+      moduleKey: 'instructor.support',
       label: 'Support & Help',
       href: '/instructor/support',
       icon: LifeBuoy,
       isActive: pathname?.startsWith('/instructor/support') || false
     },
     {
+      moduleKey: 'instructor.settings',
       label: 'Settings',
       href: '/instructor/profile#settings',
       icon: Settings,
       isActive: false
     }
-  ];
+  ].filter((item) => moduleVisibility[item.moduleKey] !== false);
 
   const isLight = theme === 'light';
 
