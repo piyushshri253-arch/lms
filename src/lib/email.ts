@@ -1287,10 +1287,10 @@ export class EmailService {
         const isGmail = config.smtpHost.includes('gmail.com');
         const effectivePassword = (
           config.smtpPassword ||
-          (config.smtpUsername === 'morena@morenateach.com' ? 'hqovfbddslpeqvfp' : '') ||
-          process.env.SMTP_PASS ||
           process.env.SMTP_PASSWORD ||
-          'hqovfbddslpeqvfp'
+          process.env.SMTP_PASS ||
+          process.env.GMAIL_APP_PASSWORD ||
+          ''
         ).trim().replace(/\s+/g, '');
 
         // Ensure From address matches authenticated Gmail username so SPF/DKIM alignment succeeds for Yahoo/AOL/Outlook
