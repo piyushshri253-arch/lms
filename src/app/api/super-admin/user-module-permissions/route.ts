@@ -6,7 +6,9 @@ import {
   DASHBOARD_MODULES,
   DEFAULT_MODULE_VISIBILITY,
   INSTRUCTOR_PORTAL_MODULES,
-  DEFAULT_INSTRUCTOR_MODULES
+  DEFAULT_INSTRUCTOR_MODULES,
+  STUDENT_PORTAL_MODULES,
+  DEFAULT_STUDENT_MODULES
 } from '@/lib/dashboard-modules';
 
 const USER_PREFIX = 'user_modules_';
@@ -48,6 +50,7 @@ export async function GET(req: NextRequest) {
         modules: {
           ...DEFAULT_MODULE_VISIBILITY,
           ...DEFAULT_INSTRUCTOR_MODULES,
+          ...DEFAULT_STUDENT_MODULES,
           ...globalMap,
           ...userMap
         }
@@ -109,7 +112,8 @@ export async function PUT(req: NextRequest) {
 
     const allowedKeys = new Set([
       ...DASHBOARD_MODULES.map((m) => m.key),
-      ...INSTRUCTOR_PORTAL_MODULES.map((m) => m.key)
+      ...INSTRUCTOR_PORTAL_MODULES.map((m) => m.key),
+      ...STUDENT_PORTAL_MODULES.map((m) => m.key)
     ]);
 
     const sanitized: Record<string, boolean> = {};

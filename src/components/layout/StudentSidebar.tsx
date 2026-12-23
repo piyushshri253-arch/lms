@@ -16,6 +16,7 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({ onClose }) => {
   const pathname = usePathname();
   const { currentUser, logout } = useApp();
   const [currentTab, setCurrentTab] = useState('overview');
+  const [moduleVisibility, setModuleVisibility] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -24,35 +25,54 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({ onClose }) => {
     }
   }, [pathname]);
 
+  useEffect(() => {
+    const loadMods = () => {
+      fetch('/api/super-admin/user-module-permissions?self=1')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.modules) setModuleVisibility(data.modules);
+        })
+        .catch(() => {});
+    };
+    loadMods();
+    window.addEventListener('morena_user_modules_updated', loadMods);
+    return () => window.removeEventListener('morena_user_modules_updated', loadMods);
+  }, [currentUser?.id]);
+
   const navSections = [
     {
       title: 'Main',
       items: [
-        { label: 'Dashboard', href: LMS_ROUTES.DASHBOARD, tabKey: 'overview', icon: 'dashboard' },
-        { label: 'My Courses', href: LMS_ROUTES.MY_COURSES, tabKey: 'courses', icon: 'school' },
-        { label: 'Explore Courses', href: LMS_ROUTES.COURSES, icon: 'explore' },
-        { label: 'Wishlist', href: LMS_ROUTES.WISHLIST, tabKey: 'wishlist', icon: 'favorite' }
+        { moduleKey: 'student.dashboard', label: 'Dashboard', href: LMS_ROUTES.DASHBOARD, tabKey: 'overview', icon: 'dashboard' },
+        { moduleKey: 'student.my_learning', label: 'My Courses', href: LMS_ROUTES.MY_COURSES, tabKey: 'courses', icon: 'school' },
+        { moduleKey: 'student.explore', label: 'Explore Courses', href: LMS_ROUTES.COURSES, icon: 'explore' },
+        { moduleKey: 'student.wishlist', label: 'Wishlist', href: LMS_ROUTES.WISHLIST, tabKey: 'wishlist', icon: 'favorite' }
       ]
     },
     {
       title: 'Learning',
       items: [
-        { label: 'Continue Learning', href: `${LMS_ROUTES.MY_COURSES}?tab=IN_PROGRESS`, tabKey: 'continue', icon: 'play_circle' },
-        { label: 'Ask Instructor (Q&A)', href: '/dashboard/questions', tabKey: 'questions', icon: 'forum' },
-        { label: 'Certificates', href: LMS_ROUTES.CERTIFICATES, tabKey: 'certificates', icon: 'workspace_premium' },
-        { label: 'My Reviews', href: LMS_ROUTES.REVIEWS, tabKey: 'reviews', icon: 'star' }
+        { moduleKey: 'student.continue', label: 'Continue Learning', href: `${LMS_ROUTES.MY_COURSES}?tab=IN_PROGRESS`, tabKey: 'continue', icon: 'play_circle' },
+        { moduleKey: 'student.questions', label: 'Ask Instructor (Q&A)', href: '/dashboard/questions', tabKey: 'questions', icon: 'forum' },
+        { moduleKey: 'student.certificates', label: 'Certificates', href: LMS_ROUTES.CERTIFICATES, tabKey: 'certificates', icon: 'workspace_premium' },
+        { moduleKey: 'student.reviews', label: 'My Reviews', href: LMS_ROUTES.REVIEWS, tabKey: 'reviews', icon: 'star' }
       ]
     },
     {
       title: 'Account',
       items: [
-        { label: 'Orders & Receipts', href: LMS_ROUTES.ORDERS, tabKey: 'orders', icon: 'receipt_long' },
-        { label: 'Notifications', href: LMS_ROUTES.NOTIFICATIONS, tabKey: 'notifications', icon: 'notifications' },
-        { label: 'Profile', href: LMS_ROUTES.PROFILE, tabKey: 'profile', icon: 'person' },
-        { label: 'Settings', href: LMS_ROUTES.SETTINGS, tabKey: 'settings', icon: 'settings' }
+        { moduleKey: 'student.orders', label: 'Orders & Receipts', href: LMS_ROUTES.ORDERS, tabKey: 'orders', icon: 'receipt_long' },
+        { moduleKey: 'student.notifications', label: 'Notifications', href: LMS_ROUTES.NOTIFICATIONS, tabKey: 'notifications', icon: 'notifications' },
+        { moduleKey: 'student.profile', label: 'Profile', href: LMS_ROUTES.PROFILE, tabKey: 'profile', icon: 'person' },
+        { moduleKey: 'student.settings', label: 'Settings', href: LMS_ROUTES.SETTINGS, tabKey: 'settings', icon: 'settings' }
       ]
     }
-  ];
+  ]
+    .map((sec) => ({
+      ...sec,
+      items: sec.items.filter((it) => moduleVisibility[it.moduleKey] !== false)
+    }))
+    .filter((sec) => sec.items.length > 0);
 
   return (
     <>

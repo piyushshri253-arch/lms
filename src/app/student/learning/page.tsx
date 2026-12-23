@@ -33,6 +33,23 @@ function StudentLearningContent() {
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
+  const [moduleVisibility, setModuleVisibility] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const loadMods = () => {
+      fetch('/api/super-admin/user-module-permissions?self=1')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.modules) setModuleVisibility(data.modules);
+        })
+        .catch(() => {});
+    };
+    loadMods();
+    window.addEventListener('morena_user_modules_updated', loadMods);
+    return () => window.removeEventListener('morena_user_modules_updated', loadMods);
+  }, [currentUser?.id]);
+
+  const canSee = (key: string) => moduleVisibility[key] !== false;
 
   // Sync tab with URL search parameter
   useEffect(() => {
@@ -274,19 +291,21 @@ function StudentLearningContent() {
             >
               All courses ({courses.length})
             </button>
-            <button
-              onClick={() => {
-                setActiveTab('in_progress');
-                router.push('/student/learning?tab=in_progress');
-              }}
-              className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-                activeTab === 'in_progress'
-                  ? 'border-white text-white'
-                  : 'border-transparent text-gray-400 hover:text-white'
-              }`}
-            >
-              In Progress ({inProgressCount})
-            </button>
+            {canSee('student.continue') && (
+              <button
+                onClick={() => {
+                  setActiveTab('in_progress');
+                  router.push('/student/learning?tab=in_progress');
+                }}
+                className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'in_progress'
+                    ? 'border-white text-white'
+                    : 'border-transparent text-gray-400 hover:text-white'
+                }`}
+              >
+                In Progress ({inProgressCount})
+              </button>
+            )}
             <button
               onClick={() => {
                 setActiveTab('completed');
@@ -300,51 +319,57 @@ function StudentLearningContent() {
             >
               Completed ({completedCount})
             </button>
-            <button
-              onClick={() => {
-                setActiveTab('notifications');
-                router.push('/student/learning?tab=notifications');
-              }}
-              className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer flex items-center gap-2 ${
-                activeTab === 'notifications'
-                  ? 'border-white text-white'
-                  : 'border-transparent text-gray-400 hover:text-white'
-              }`}
-            >
-              <Icon name="campaign" size={17} />
-              <span>Announcements ({notifications.length})</span>
-              {unreadCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-[#a435f0] text-white">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('certificates');
-                router.push('/student/learning?tab=certificates');
-              }}
-              className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-                activeTab === 'certificates'
-                  ? 'border-white text-white'
-                  : 'border-transparent text-gray-400 hover:text-white'
-              }`}
-            >
-              Certificates ({certificates.length})
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('orders');
-                router.push('/student/learning?tab=orders');
-              }}
-              className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
-                activeTab === 'orders'
-                  ? 'border-white text-white'
-                  : 'border-transparent text-gray-400 hover:text-white'
-              }`}
-            >
-              Purchase History &amp; Invoices
-            </button>
+            {canSee('student.notifications') && (
+              <button
+                onClick={() => {
+                  setActiveTab('notifications');
+                  router.push('/student/learning?tab=notifications');
+                }}
+                className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer flex items-center gap-2 ${
+                  activeTab === 'notifications'
+                    ? 'border-white text-white'
+                    : 'border-transparent text-gray-400 hover:text-white'
+                }`}
+              >
+                <Icon name="campaign" size={17} />
+                <span>Announcements ({notifications.length})</span>
+                {unreadCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-[#a435f0] text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {canSee('student.certificates') && (
+              <button
+                onClick={() => {
+                  setActiveTab('certificates');
+                  router.push('/student/learning?tab=certificates');
+                }}
+                className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'certificates'
+                    ? 'border-white text-white'
+                    : 'border-transparent text-gray-400 hover:text-white'
+                }`}
+              >
+                Certificates ({certificates.length})
+              </button>
+            )}
+            {canSee('student.orders') && (
+              <button
+                onClick={() => {
+                  setActiveTab('orders');
+                  router.push('/student/learning?tab=orders');
+                }}
+                className={`pb-3.5 border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'orders'
+                    ? 'border-white text-white'
+                    : 'border-transparent text-gray-400 hover:text-white'
+                }`}
+              >
+                Purchase History &amp; Invoices
+              </button>
+            )}
           </nav>
         </div>
       </section>

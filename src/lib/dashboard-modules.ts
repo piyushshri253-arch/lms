@@ -250,3 +250,22 @@ export const DEFAULT_INSTRUCTOR_MODULES: Record<string, boolean> = Object.fromEn
   INSTRUCTOR_PORTAL_MODULES.map((m) => [m.key, true])
 );
 
+export const STUDENT_PORTAL_MODULES: PortalModuleItem[] = [
+  { key: 'student.dashboard', label: 'Dashboard', description: 'Student overview & quick stats.', icon: 'dashboard' },
+  { key: 'student.my_learning', label: 'My Learning / My Courses', description: 'Enrolled courses and learning progress.', icon: 'school' },
+  { key: 'student.explore', label: 'Explore Courses', description: 'Browse course catalog.', icon: 'explore' },
+  { key: 'student.wishlist', label: 'Wishlist', description: 'Saved wishlist courses.', icon: 'favorite' },
+  { key: 'student.continue', label: 'Continue Learning', description: 'In-progress courses tab & resume.', icon: 'play_circle' },
+  { key: 'student.questions', label: 'Ask Instructor (Q&A)', description: 'Course Q&A and instructor discussions.', icon: 'forum' },
+  { key: 'student.certificates', label: 'Certificates', description: 'Earned completion certificates & PDF links.', icon: 'workspace_premium' },
+  { key: 'student.reviews', label: 'My Reviews', description: 'Course ratings and reviews.', icon: 'star' },
+  { key: 'student.orders', label: 'Orders & Receipts', description: 'Purchase history and GST invoices.', icon: 'receipt_long' },
+  { key: 'student.notifications', label: 'Notifications', description: 'Course announcements & alerts.', icon: 'notifications' },
+  { key: 'student.profile', label: 'Profile', description: 'Student personal profile details.', icon: 'person' },
+  { key: 'student.settings', label: 'Settings', description: 'Account and security preferences.', icon: 'settings' }
+];
+
+export const DEFAULT_STUDENT_MODULES: Record<string, boolean> = Object.fromEntries(
+  STUDENT_PORTAL_MODULES.map((m) => [m.key, true])
+);
+

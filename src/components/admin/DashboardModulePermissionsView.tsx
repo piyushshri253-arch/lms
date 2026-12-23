@@ -9,6 +9,8 @@ import {
   DEFAULT_MODULE_VISIBILITY,
   INSTRUCTOR_PORTAL_MODULES,
   DEFAULT_INSTRUCTOR_MODULES,
+  STUDENT_PORTAL_MODULES,
+  DEFAULT_STUDENT_MODULES,
   DashboardPortalGroup
 } from '@/lib/dashboard-modules';
 
@@ -123,15 +125,19 @@ export const DashboardModulePermissionsView: React.FC<DashboardModulePermissions
     if (selectedUser.role === 'SEO_MANAGER' || selectedUser.role === 'SEO_SPECIALIST') {
       return DASHBOARD_MODULES.filter((m) => m.portal === 'Reviewer & SEO');
     }
-    return DASHBOARD_MODULES.filter((m) => m.portal === 'Student Portal');
+    return STUDENT_PORTAL_MODULES.map((m) => ({ ...m, portal: 'Student Portal' as const }));
   }, [selectedUser]);
 
   // Load draft when selectedUser changes
   useEffect(() => {
     if (!selectedUser) return;
     const base: Record<string, boolean> =
-      selectedUser.role === 'INSTRUCTOR' ? { ...DEFAULT_INSTRUCTOR_MODULES } : {};
-    if (selectedUser.role !== 'INSTRUCTOR') {
+      selectedUser.role === 'INSTRUCTOR'
+        ? { ...DEFAULT_INSTRUCTOR_MODULES }
+        : selectedUser.role === 'STUDENT'
+        ? { ...DEFAULT_STUDENT_MODULES }
+        : {};
+    if (selectedUser.role !== 'INSTRUCTOR' && selectedUser.role !== 'STUDENT') {
       for (const m of modulesForSelectedUser) base[m.key] = true;
     }
     const merged = { ...base, ...(userOverrides[selectedUser.id] || {}) };
