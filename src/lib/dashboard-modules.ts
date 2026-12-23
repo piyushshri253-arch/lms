@@ -1,0 +1,222 @@
+export type DashboardPortalGroup =
+  | 'Admin Dashboard'
+  | 'Super Admin'
+  | 'Instructor Portal'
+  | 'Student Portal'
+  | 'Reviewer & SEO';
+
+export interface DashboardModuleDef {
+  key: string;
+  label: string;
+  description: string;
+  portal: DashboardPortalGroup;
+  icon: string;
+}
+
+export const DASHBOARD_MODULES: DashboardModuleDef[] = [
+  // Admin Dashboard Modules
+  {
+    key: 'admin.hierarchy',
+    label: 'Team Org Chart & Hierarchy',
+    description: 'Organization reporting tree and admin hierarchy chart.',
+    portal: 'Admin Dashboard',
+    icon: 'account_tree'
+  },
+  {
+    key: 'admin.admins',
+    label: 'Manage Admins',
+    description: 'Create admin accounts and assign granular role permissions.',
+    portal: 'Admin Dashboard',
+    icon: 'admin_panel_settings'
+  },
+  {
+    key: 'admin.finance',
+    label: 'Accounts & Finance',
+    description: 'Financial overview, payouts, bank details, TDS, GST & reports.',
+    portal: 'Admin Dashboard',
+    icon: 'account_balance_wallet'
+  },
+  {
+    key: 'admin.students',
+    label: 'Students Directory',
+    description: 'Student list, add/import students and student groups.',
+    portal: 'Admin Dashboard',
+    icon: 'school'
+  },
+  {
+    key: 'admin.instructors',
+    label: 'Instructors & Auditors',
+    description: 'Instructor directory, bank approvals and course auditors.',
+    portal: 'Admin Dashboard',
+    icon: 'groups'
+  },
+  {
+    key: 'admin.courses',
+    label: 'Courses & Curriculum',
+    description: 'All courses, course builder, approvals, categories & reviews.',
+    portal: 'Admin Dashboard',
+    icon: 'menu_book'
+  },
+  {
+    key: 'admin.enrollments',
+    label: 'Enrollments',
+    description: 'Active, completed and pending student enrollments.',
+    portal: 'Admin Dashboard',
+    icon: 'how_to_reg'
+  },
+  {
+    key: 'admin.payments',
+    label: 'Payments & Transactions',
+    description: 'Orders, invoices, revenue reports and refund requests.',
+    portal: 'Admin Dashboard',
+    icon: 'payments'
+  },
+  {
+    key: 'admin.certificates',
+    label: 'Certificates',
+    description: 'Issued certificates, templates and verification.',
+    portal: 'Admin Dashboard',
+    icon: 'workspace_premium'
+  },
+  {
+    key: 'admin.announcements',
+    label: 'Announcements',
+    description: 'Platform notices for students, faculty and scheduled queue.',
+    portal: 'Admin Dashboard',
+    icon: 'campaign'
+  },
+  {
+    key: 'admin.support',
+    label: 'Support & Helpdesk',
+    description: 'Support tickets, payment/bank issues and faculty/student helpdesk.',
+    portal: 'Admin Dashboard',
+    icon: 'support_agent'
+  },
+  {
+    key: 'admin.notifications',
+    label: 'Notifications',
+    description: 'Admin notification center and real-time alerts.',
+    portal: 'Admin Dashboard',
+    icon: 'notifications'
+  },
+  {
+    key: 'admin.reports',
+    label: 'Reports & Analytics',
+    description: 'Student progress, course performance and revenue analytics.',
+    portal: 'Admin Dashboard',
+    icon: 'bar_chart'
+  },
+  {
+    key: 'admin.coupons',
+    label: 'Coupons & Discounts',
+    description: 'Promo codes and discount campaigns.',
+    portal: 'Admin Dashboard',
+    icon: 'sell'
+  },
+  {
+    key: 'admin.settings',
+    label: 'Platform Settings',
+    description: 'General LMS configuration and system settings.',
+    portal: 'Admin Dashboard',
+    icon: 'settings'
+  },
+
+  // Super Admin Modules
+  {
+    key: 'superadmin.hierarchy',
+    label: 'SuperAdmin Org Hierarchy',
+    description: 'Master team org chart and hierarchy view.',
+    portal: 'Super Admin',
+    icon: 'account_tree'
+  },
+  {
+    key: 'superadmin.admins',
+    label: 'Tenant Organizations & Admins',
+    description: 'Organization management and super-admin controls.',
+    portal: 'Super Admin',
+    icon: 'domain'
+  },
+  {
+    key: 'superadmin.students',
+    label: 'Master Student Directory',
+    description: 'Platform-wide student directory and inspector.',
+    portal: 'Super Admin',
+    icon: 'school'
+  },
+  {
+    key: 'superadmin.instructors',
+    label: 'Faculty & Auditors',
+    description: 'Instructor onboarding and auditor management.',
+    portal: 'Super Admin',
+    icon: 'groups'
+  },
+  {
+    key: 'superadmin.finance',
+    label: 'Master Accounts & Finance',
+    description: 'Full financial ledger, payouts, GST, TDS & gateway fees.',
+    portal: 'Super Admin',
+    icon: 'account_balance_wallet'
+  },
+  {
+    key: 'superadmin.courses',
+    label: 'Master Courses & Categories',
+    description: 'All courses, certificates and category taxonomy.',
+    portal: 'Super Admin',
+    icon: 'menu_book'
+  },
+  {
+    key: 'superadmin.commerce',
+    label: 'Orders, Refunds & Coupons',
+    description: 'Order history, refund processing and promo coupons.',
+    portal: 'Super Admin',
+    icon: 'receipt_long'
+  },
+  {
+    key: 'superadmin.support',
+    label: 'Master Support Desk',
+    description: 'Cross-portal support tickets and escalation queue.',
+    portal: 'Super Admin',
+    icon: 'support_agent'
+  },
+  {
+    key: 'superadmin.system',
+    label: 'System Health, Email & Audit',
+    description: 'SMTP config, system health checks and audit trail logs.',
+    portal: 'Super Admin',
+    icon: 'health_and_safety'
+  },
+
+  // Other Portals
+  {
+    key: 'portal.instructor',
+    label: 'Instructor Portal',
+    description: 'Course builder, instructor analytics and payout requests.',
+    portal: 'Instructor Portal',
+    icon: 'co_present'
+  },
+  {
+    key: 'portal.student',
+    label: 'Student Learning & Certificates',
+    description: 'My learning dashboard, course player and PDF certificates.',
+    portal: 'Student Portal',
+    icon: 'local_library'
+  },
+  {
+    key: 'portal.reviewer',
+    label: 'Audit Studio (QA)',
+    description: 'Course quality review and auditor approval workspace.',
+    portal: 'Reviewer & SEO',
+    icon: 'verified'
+  },
+  {
+    key: 'portal.seo',
+    label: 'SEO & Marketing Portal',
+    description: 'Search Console, GA4 analytics, SEO tasks and team tools.',
+    portal: 'Reviewer & SEO',
+    icon: 'trending_up'
+  }
+];
+
+export const DEFAULT_MODULE_VISIBILITY: Record<string, boolean> = Object.fromEntries(
+  DASHBOARD_MODULES.map((m) => [m.key, true])
+);

@@ -22,6 +22,7 @@ interface NavSection {
   title: string;
   icon: string;
   href?: string;
+  moduleKey?: string;
   requiredPermission?: string;
   requiredAnyPermissions?: string[];
   superAdminOnly?: boolean;
@@ -33,7 +34,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { currentUser, logout } = useApp();
-  const { hasPermission, hasAnyPermission, isSuperAdmin } = useAdmin();
+  const { hasPermission, hasAnyPermission, isSuperAdmin, isModuleVisible } = useAdmin();
 
   // Track expanded accordion sections
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -84,20 +85,29 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
       href: '/admin'
     },
     {
+      title: 'Dashboard Permissions',
+      icon: 'tune',
+      href: '/admin/permissions',
+      superAdminOnly: true
+    },
+    {
       title: 'Team Org Chart & Hierarchy',
       icon: 'account_tree',
       href: '/admin/hierarchy',
+      moduleKey: 'admin.hierarchy',
       superAdminOnly: true
     },
     {
       title: 'Manage Admins',
       icon: 'admin_panel_settings',
       href: '/admin/admins',
+      moduleKey: 'admin.admins',
       superAdminOnly: true
     },
     {
       title: 'Accounts & Finance',
       icon: 'account_balance_wallet',
+      moduleKey: 'admin.finance',
       requiredAnyPermissions: ['finance.view', 'payment.export', 'payment.refund'],
       subItems: [
         { label: 'Financial Overview', href: '/admin/finance' },
@@ -119,6 +129,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Students',
       icon: 'school',
+      moduleKey: 'admin.students',
       requiredPermission: 'student.view',
       subItems: [
         { label: 'All Students', href: '/admin/students' },
@@ -131,6 +142,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Instructors',
       icon: 'groups',
+      moduleKey: 'admin.instructors',
       requiredPermission: 'instructor.view',
       subItems: [
         { label: 'All Instructors', href: '/admin/instructors' },
@@ -142,6 +154,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Courses',
       icon: 'menu_book',
+      moduleKey: 'admin.courses',
       requiredPermission: 'course.view',
       subItems: [
         { label: 'All Courses', href: '/admin/courses' },
@@ -155,6 +168,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Enrollments',
       icon: 'how_to_reg',
+      moduleKey: 'admin.enrollments',
       requiredPermission: 'enrollment.view',
       subItems: [
         { label: 'Active Enrollments', href: '/admin/enrollments?status=active' },
@@ -165,6 +179,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Payments & Transactions',
       icon: 'payments',
+      moduleKey: 'admin.payments',
       requiredPermission: 'payment.view',
       subItems: [
         { label: 'All Transactions', href: '/admin/payments' },
@@ -176,6 +191,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Certificates',
       icon: 'workspace_premium',
+      moduleKey: 'admin.certificates',
       requiredPermission: 'certificate.view',
       subItems: [
         { label: 'Issued Certificates', href: '/admin/certificates' },
@@ -187,6 +203,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Announcements',
       icon: 'campaign',
+      moduleKey: 'admin.announcements',
       requiredPermission: 'notification.view',
       subItems: [
         { label: 'All Notices', href: '/admin/announcements' },
@@ -198,6 +215,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
     {
       title: 'Support & Helpdesk',
       icon: 'support_agent',
+      moduleKey: 'admin.support',
       requiredAnyPermissions: ['support.view', 'notification.view', 'setting.view'],
       subItems: [
         { label: 'All Support Tickets', href: '/admin/support' },
@@ -213,11 +231,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
       title: 'Notifications',
       icon: 'notifications',
       href: '/admin/notifications',
+      moduleKey: 'admin.notifications',
       requiredPermission: 'notification.view'
     },
     {
       title: 'Reports & Analytics',
       icon: 'bar_chart',
+      moduleKey: 'admin.reports',
       requiredAnyPermissions: ['report.student', 'report.course', 'report.payment', 'report.learning'],
       subItems: [
         { label: 'Student Reports', href: '/admin/reports?type=students', requiredPermission: 'report.student' },
@@ -229,6 +249,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
       title: 'Coupons & Discounts',
       icon: 'sell',
       href: '/admin/coupons',
+      moduleKey: 'admin.coupons',
       requiredPermission: 'coupon.view'
     },
     {
@@ -240,6 +261,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
       title: 'Settings',
       icon: 'settings',
       href: '/admin/settings',
+      moduleKey: 'admin.settings',
       requiredPermission: 'setting.view'
     }
   ];
@@ -287,6 +309,11 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ onClose }) => {
         {navSections.map((sec) => {
           // Super Admin Only Guard
           if (sec.superAdminOnly && !isSuperAdmin) {
+            return null;
+          }
+
+          // Super Admin Dashboard Module Visibility Guard
+          if (!isModuleVisible(sec.moduleKey)) {
             return null;
           }
 

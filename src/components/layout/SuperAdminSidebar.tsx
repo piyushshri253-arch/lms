@@ -6,10 +6,36 @@ import { usePathname } from 'next/navigation';
 import { Icon } from '@/components/ui/Icon';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { useApp } from '@/context/AppContext';
+import { DEFAULT_MODULE_VISIBILITY } from '@/lib/dashboard-modules';
 
 export const SuperAdminSidebar: React.FC = () => {
   const pathname = usePathname();
   const { currentUser, logout } = useApp();
+  const [moduleVisibility, setModuleVisibility] = useState<Record<string, boolean>>({
+    ...DEFAULT_MODULE_VISIBILITY
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/super-admin/module-permissions')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.modules) setModuleVisibility(data.modules);
+      })
+      .catch(() => {});
+
+    const onUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, boolean>>).detail;
+      if (detail && typeof detail === 'object') setModuleVisibility(detail);
+    };
+    window.addEventListener('morena_dashboard_modules_updated', onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('morena_dashboard_modules_updated', onUpdated);
+    };
+  }, []);
+
+  const isVisible = (key?: string) => !key || moduleVisibility[key] !== false;
 
   const isFinanceRoute = pathname.startsWith('/super-admin/finance');
   const isSupportRoute = pathname.includes('/support');
@@ -58,12 +84,13 @@ export const SuperAdminSidebar: React.FC = () => {
       group: 'Core Platform',
       items: [
         { label: 'Platform Overview', href: '/super-admin', icon: 'dashboard' },
-        { label: 'Team Org Chart & Hierarchy', href: '/super-admin/hierarchy', icon: 'account_tree' },
-        { label: 'Tenant Organizations', href: '/super-admin/admins', icon: 'domain' },
-        { label: 'Student Directory', href: '/super-admin/students', icon: 'school' },
-        { label: 'Faculty & Auditors', href: '/super-admin/instructors', icon: 'groups' },
-        { label: 'Bank & Payout Approvals', href: '/super-admin/users', icon: 'account_balance' },
-        { label: 'Audit Studio (QA)', href: '/reviewer', icon: 'verified' }
+        { label: 'Dashboard Permissions', href: '/super-admin/permissions', icon: 'tune' },
+        { label: 'Team Org Chart & Hierarchy', href: '/super-admin/hierarchy', icon: 'account_tree', moduleKey: 'superadmin.hierarchy' },
+        { label: 'Tenant Organizations', href: '/super-admin/admins', icon: 'domain', moduleKey: 'superadmin.admins' },
+        { label: 'Student Directory', href: '/super-admin/students', icon: 'school', moduleKey: 'superadmin.students' },
+        { label: 'Faculty & Auditors', href: '/super-admin/instructors', icon: 'groups', moduleKey: 'superadmin.instructors' },
+        { label: 'Bank & Payout Approvals', href: '/super-admin/users', icon: 'account_balance', moduleKey: 'superadmin.finance' },
+        { label: 'Audit Studio (QA)', href: '/reviewer', icon: 'verified', moduleKey: 'portal.reviewer' }
       ]
     },
     {
@@ -128,7 +155,7 @@ export const SuperAdminSidebar: React.FC = () => {
             {navGroups[0].group}
           </p>
           <div className="space-y-0.5 pt-0.5">
-            {navGroups[0].items.map((item) => {
+            {navGroups[0].items.filter((item: any) => isVisible(item.moduleKey)).map((item) => {
               const isActive = pathname === item.href;
               return (
                 <Link
@@ -149,6 +176,7 @@ export const SuperAdminSidebar: React.FC = () => {
         </div>
 
         {/* ACCOUNTS & FINANCE MODULE */}
+        {isVisible('superadmin.finance') && (
         <div className="space-y-1">
           <button
             type="button"
@@ -196,8 +224,10 @@ export const SuperAdminSidebar: React.FC = () => {
             </div>
           )}
         </div>
+        )}
 
         {/* SUPPORT & HELPDESK MODULE */}
+        {isVisible('superadmin.support') && (
         <div className="space-y-1">
           <button
             type="button"
@@ -245,9 +275,18 @@ export const SuperAdminSidebar: React.FC = () => {
             </div>
           )}
         </div>
+        )}
 
         {/* Other Nav Groups */}
-        {navGroups.slice(1).map((g, idx) => (
+        {navGroups
+          .slice(1)
+          .filter((g) => {
+            if (g.group === 'Learning Architecture') return isVisible('superadmin.courses');
+            if (g.group === 'Commerce & Subscriptions') return isVisible('superadmin.commerce');
+            if (g.group === 'System & Security') return isVisible('superadmin.system');
+            return true;
+          })
+          .map((g, idx) => (
           <div key={`${g.group}-${idx}`} className="space-y-1">
             <p className="px-3 text-[10px] font-mono font-extrabold uppercase tracking-wider text-outline">
               {g.group}
